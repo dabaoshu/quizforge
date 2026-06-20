@@ -12,6 +12,12 @@
           <button type="button" class="sheet-action primary" @click="handleJump">
             🚀 回到当前进度
           </button>
+          <button type="button" class="sheet-action" @click="handleImport">
+            📥 导入历史数据
+          </button>
+          <button type="button" class="sheet-action" @click="handleExport">
+            📤 导出进度备份
+          </button>
           <button
             type="button"
             class="sheet-action danger"
@@ -36,11 +42,25 @@ const emit = defineEmits<{
   close: []
   jumpToCurrentProgress: []
   resetProgress: []
+  openImport: []
+  exportProgress: []
 }>()
 
 /** 跳转进度并关闭面板 */
 function handleJump(): void {
   emit('jumpToCurrentProgress')
+  emit('close')
+}
+
+/** 打开导入弹窗 */
+function handleImport(): void {
+  emit('openImport')
+  emit('close')
+}
+
+/** 导出进度备份 */
+function handleExport(): void {
+  emit('exportProgress')
   emit('close')
 }
 

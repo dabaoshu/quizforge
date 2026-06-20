@@ -10,6 +10,8 @@
       @switch-mode="handleSwitchMode"
       @jump-to-current-progress="jumpToCurrentProgress"
       @reset-progress="resetProgress"
+      @open-import="showImportModal = true"
+      @export-progress="exportProgress"
     />
 
     <MobileHeader
@@ -115,6 +117,17 @@
       @close="showMobileSettings = false"
       @jump-to-current-progress="jumpToCurrentProgress"
       @reset-progress="resetProgress"
+      @open-import="showImportModal = true"
+      @export-progress="exportProgress"
+    />
+
+    <ImportProgressModal
+      ref="importModalRef"
+      :visible="showImportModal"
+      :is-mobile="isMobile"
+      @close="showImportModal = false"
+      @preview="handleImportPreview"
+      @confirm="handleImportConfirm"
     />
 
     <AnswerSheetModal
@@ -141,12 +154,15 @@ import EmptyState from './components/EmptyState.vue'
 import ExamStartState from './components/ExamStartState.vue'
 import ExamResultState from './components/ExamResultState.vue'
 import AnswerSheetModal from './components/AnswerSheetModal.vue'
+import ImportProgressModal from './components/ImportProgressModal.vue'
 import { useQuiz } from './composables/useQuiz'
 import { useIsMobile } from './composables/useMediaQuery'
 import type { QuizMode } from './types/question'
 
 const isMobile = useIsMobile()
 const showMobileSettings = ref(false)
+const showImportModal = ref(false)
+const importModalRef = ref<InstanceType<typeof ImportProgressModal> | null>(null)
 
 const quiz = useQuiz()
 
@@ -191,6 +207,9 @@ const {
   nextQuestion,
   toggleFav,
   resetProgress,
+  previewImportProgress,
+  importProgress,
+  exportProgress,
   jumpToCurrentProgress,
   handleProgressClick,
   startExam,
@@ -200,6 +219,24 @@ const {
   reviewExamAll,
   exitExamReview,
 } = quiz
+
+/** 预览导入数据 */
+function handleImportPreview(input: string): void {
+  const { preview, error } = previewImportProgress(input)
+  importModalRef.value?.setPreviewResult(preview, error)
+}
+
+/** 确认导入历史数据 */
+function handleImportConfirm(input: string, merge: boolean): void {
+  const result = importProgress(input, merge)
+  if (!result.success) {
+    importModalRef.value?.setPreviewResult(null, result.message)
+    return
+  }
+
+  alert(result.message)
+  showImportModal.value = false
+}
 
 /** 切换模式并关闭移动端设置面板 */
 function handleSwitchMode(newMode: QuizMode): void {

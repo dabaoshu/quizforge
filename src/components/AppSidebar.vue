@@ -46,6 +46,8 @@
     </nav>
     <div class="footer-info">
       <button class="jump-progress-btn" @click="jumpToCurrentProgress">🚀 回到当前进度</button>
+      <button class="import-btn" @click="emit('openImport')">📥 导入历史数据</button>
+      <button class="export-btn" @click="emit('exportProgress')">📤 导出进度备份</button>
       <button
         class="reset-btn"
         :class="{ danger: resetConfirmPending }"
@@ -72,6 +74,8 @@ const emit = defineEmits<{
   switchMode: [mode: QuizMode]
   jumpToCurrentProgress: []
   resetProgress: []
+  openImport: []
+  exportProgress: []
 }>()
 
 const switchMode = (mode: QuizMode) => emit('switchMode', mode)

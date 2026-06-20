@@ -179,6 +179,28 @@ body {
     filter: brightness(1.1);
 }
 
+.import-btn,
+.export-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    padding: 10px;
+    width: 100%;
+    border-radius: var(--radius);
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 600;
+    transition: all 0.2s;
+    margin-bottom: 12px;
+}
+
+.import-btn:hover,
+.export-btn:hover {
+    background: #f8fafc;
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
 .reset-btn {
     background: transparent;
     border: 1px solid var(--border);

@@ -6,6 +6,14 @@ import type {
   Question,
   QuizMode,
 } from '../types/question'
+import {
+  buildImportPreview,
+  mergeProgressData,
+  parseImportInput,
+  serializeQuizProgress,
+  type ImportPreview,
+  type QuizProgressData,
+} from '../utils/quizStorage'
 
 const EXAM_DURATION = examConfig.examDuration
 
@@ -354,6 +362,100 @@ export function useQuiz() {
     saveStorage()
   }
 
+  /**
+   * 获取当前进度快照
+   */
+  function getCurrentProgressData(): QuizProgressData {
+    return {
+      examId: examConfig.examId,
+      wrongIds: [...wrongQuestionsIds.value],
+      favIds: [...favQuestionsIds.value],
+      answeredStatus: { ...answeredStatus.value },
+      lastIndex: lastAllIndex.value,
+    }
+  }
+
+  /**
+   * 预览导入数据
+   */
+  function previewImportProgress(input: string): { preview: ImportPreview | null; error?: string } {
+    try {
+      const parsed = parseImportInput(input)
+      const preview = buildImportPreview(parsed, allQuestions.value.map((q) => q.id))
+      if (preview.stats.matchedCount === 0) {
+        return { preview: null, error: '未找到与当前题库匹配的记录，请确认导入的是同一套题库' }
+      }
+      return { preview }
+    } catch (error) {
+      return {
+        preview: null,
+        error: error instanceof Error ? error.message : '解析导入数据失败',
+      }
+    }
+  }
+
+  /**
+   * 应用导入的刷题进度
+   */
+  function applyImportedProgress(data: QuizProgressData, merge: boolean): ImportPreview {
+    const questionIds = allQuestions.value.map((q) => q.id)
+    const filtered = buildImportPreview(data, questionIds).data
+    const merged = mergeProgressData(getCurrentProgressData(), filtered, merge)
+
+    wrongQuestionsIds.value = new Set(merged.wrongIds)
+    favQuestionsIds.value = new Set(merged.favIds)
+    answeredStatus.value = merged.answeredStatus
+    lastAllIndex.value = merged.lastIndex
+
+    if (mode.value === 'all') currentIndex.value = merged.lastIndex
+    saveStorage()
+    switchMode(mode.value, false)
+
+    return buildImportPreview(merged, questionIds)
+  }
+
+  /**
+   * 导入历史刷题数据
+   */
+  function importProgress(
+    input: string,
+    merge: boolean,
+  ): { success: boolean; message: string; preview?: ImportPreview } {
+    const { preview, error } = previewImportProgress(input)
+    if (!preview) {
+      return { success: false, message: error ?? '导入失败' }
+    }
+
+    const result = applyImportedProgress(preview.data, merge)
+    const modeText = merge ? '已合并' : '已覆盖'
+    return {
+      success: true,
+      message: `${modeText}导入：错题 ${result.stats.wrongCount} 道，收藏 ${result.stats.favCount} 道，已作答 ${result.stats.answeredCount} 道`,
+      preview: result,
+    }
+  }
+
+  /**
+   * 导出当前刷题进度为 JSON 并下载
+   */
+  function exportProgress(): void {
+    const json = serializeQuizProgress(
+      examConfig.examId,
+      [...wrongQuestionsIds.value],
+      [...favQuestionsIds.value],
+      answeredStatus.value,
+      lastAllIndex.value,
+    )
+
+    const blob = new Blob([json], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `quiz-progress-${examConfig.examId}-${Date.now()}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   /** 重置学习进度 */
   function resetProgress(): void {
     if (!resetConfirmPending.value) {
@@ -641,6 +743,9 @@ export function useQuiz() {
     prevQuestion,
     toggleFav,
     resetProgress,
+    previewImportProgress,
+    importProgress,
+    exportProgress,
     jumpToCurrentProgress,
     handleProgressClick,
     startExam,
