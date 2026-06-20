@@ -1,0 +1,87 @@
+<template>
+  <aside class="sidebar">
+    <div class="logo">
+      <span class="logo-icon">🤖</span>
+      <h1>{{ examConfig.title }}</h1>
+    </div>
+    <nav class="menu">
+      <button
+        id="nav-all"
+        class="menu-item"
+        :class="{ active: mode === 'all' }"
+        @click="switchMode('all')"
+      >
+        <span class="icon">📚</span>
+        <span class="nav-text">全部<span class="hide-mobile">题库</span></span>
+      </button>
+      <button
+        id="nav-wrong"
+        class="menu-item"
+        :class="{ active: mode === 'wrong' }"
+        @click="switchMode('wrong')"
+      >
+        <span class="icon">❌</span>
+        <span class="nav-text">错题<span class="hide-mobile">集</span></span>
+        <span id="wrong-count" class="badge">{{ wrongCount }}</span>
+      </button>
+      <button
+        id="nav-fav"
+        class="menu-item"
+        :class="{ active: mode === 'fav' }"
+        @click="switchMode('fav')"
+      >
+        <span class="icon">⭐</span>
+        <span class="nav-text">收藏<span class="hide-mobile">题集</span></span>
+        <span id="fav-count" class="badge badge-fav">{{ favCount }}</span>
+      </button>
+      <button
+        id="nav-exam"
+        class="menu-item"
+        :class="{ active: mode === 'exam' || mode === 'exam-review' }"
+        @click="switchMode('exam')"
+      >
+        <span class="icon">⏱️</span>
+        <span class="nav-text">模拟<span class="hide-mobile">考试</span></span>
+      </button>
+    </nav>
+    <div class="footer-info">
+      <button class="jump-progress-btn" @click="jumpToCurrentProgress">🚀 回到当前进度</button>
+      <button
+        class="reset-btn"
+        :class="{ danger: resetConfirmPending }"
+        @click="resetProgress"
+      >
+        {{ resetConfirmPending ? '⚠️ 再次点击确认重置' : '重置学习进度' }}
+      </button>
+    </div>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import type { ExamConfig, QuizMode } from '../types/question'
+
+defineProps<{
+  examConfig: ExamConfig
+  mode: QuizMode
+  wrongCount: number
+  favCount: number
+  resetConfirmPending?: boolean
+}>()
+
+const emit = defineEmits<{
+  switchMode: [mode: QuizMode]
+  jumpToCurrentProgress: []
+  resetProgress: []
+}>()
+
+const switchMode = (mode: QuizMode) => emit('switchMode', mode)
+const jumpToCurrentProgress = () => emit('jumpToCurrentProgress')
+const resetProgress = () => emit('resetProgress')
+</script>
+
+<style scoped>
+.reset-btn.danger {
+  color: #ef4444;
+  border-color: #ef4444;
+}
+</style>

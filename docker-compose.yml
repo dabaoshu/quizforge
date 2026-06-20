@@ -1,0 +1,28 @@
+services:
+  ai-quiz:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-quiz
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      EXAM_ID: ${EXAM_ID:-AI训练师_三级}
+      EXAM_TITLE: ${EXAM_TITLE:-AI训练师_三级}
+    volumes:
+      # 挂载题库文件，修改后重启容器即可生效，无需重新构建镜像
+      - ./server/data/questions.json:/app/server/data/questions.json:ro
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
