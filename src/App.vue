@@ -7,11 +7,18 @@
       :wrong-count="wrongCount"
       :fav-count="favCount"
       :reset-confirm-pending="resetConfirmPending"
+      :is-logged-in="isLoggedIn"
+      :username="user?.username"
+      :syncing="syncing"
       @switch-mode="handleSwitchMode"
       @jump-to-current-progress="jumpToCurrentProgress"
       @reset-progress="resetProgress"
       @open-import="showImportModal = true"
       @export-progress="exportProgress"
+      @open-login="showLoginModal = true"
+      @logout="handleLogout"
+      @sync-upload="handleSyncUpload"
+      @sync-download="handleSyncDownload"
     />
 
     <MobileHeader
@@ -114,11 +121,28 @@
     <MobileSettingsSheet
       :visible="showMobileSettings"
       :reset-confirm-pending="resetConfirmPending"
+      :is-logged-in="isLoggedIn"
+      :username="user?.username"
+      :syncing="syncing"
       @close="showMobileSettings = false"
       @jump-to-current-progress="jumpToCurrentProgress"
       @reset-progress="resetProgress"
       @open-import="showImportModal = true"
       @export-progress="exportProgress"
+      @open-login="showLoginModal = true"
+      @logout="handleLogout"
+      @sync-upload="handleSyncUpload"
+      @sync-download="handleSyncDownload"
+    />
+
+    <LoginModal
+      :visible="showLoginModal"
+      :is-mobile="isMobile"
+      :loading="authLoading"
+      :error-message="authError"
+      @close="showLoginModal = false"
+      @login="handleLogin"
+      @register="handleRegister"
     />
 
     <ImportProgressModal
@@ -155,14 +179,24 @@ import ExamStartState from './components/ExamStartState.vue'
 import ExamResultState from './components/ExamResultState.vue'
 import AnswerSheetModal from './components/AnswerSheetModal.vue'
 import ImportProgressModal from './components/ImportProgressModal.vue'
+import LoginModal from './components/LoginModal.vue'
 import { useQuiz } from './composables/useQuiz'
+import { useAuth } from './composables/useAuth'
+import { useProgressSync } from './composables/useProgressSync'
 import { useIsMobile } from './composables/useMediaQuery'
 import type { QuizMode } from './types/question'
 
 const isMobile = useIsMobile()
 const showMobileSettings = ref(false)
 const showImportModal = ref(false)
+const showLoginModal = ref(false)
 const importModalRef = ref<InstanceType<typeof ImportProgressModal> | null>(null)
+
+const auth = useAuth()
+const { user, loading: authLoading, error: authError, isLoggedIn, login, register, logout } = auth
+
+const progressSync = useProgressSync()
+const { syncing, syncMessage, uploadProgress, downloadProgress } = progressSync
 
 const quiz = useQuiz()
 
@@ -210,6 +244,8 @@ const {
   previewImportProgress,
   importProgress,
   exportProgress,
+  getProgressSnapshot,
+  applyProgressData,
   jumpToCurrentProgress,
   handleProgressClick,
   startExam,
@@ -236,6 +272,57 @@ function handleImportConfirm(input: string, merge: boolean): void {
 
   alert(result.message)
   showImportModal.value = false
+}
+
+/** 用户登录 */
+async function handleLogin(username: string, password: string): Promise<void> {
+  const ok = await login(username, password)
+  if (!ok) return
+  showLoginModal.value = false
+  alert(`欢迎回来，${user.value?.username}！`)
+}
+
+/** 用户注册 */
+async function handleRegister(username: string, password: string): Promise<void> {
+  const ok = await register(username, password)
+  if (!ok) return
+  showLoginModal.value = false
+  alert(`注册成功，${user.value?.username}！你可以立即同步本地刷题进度到云端。`)
+}
+
+/** 退出登录 */
+function handleLogout(): void {
+  logout()
+}
+
+/** 上传本地进度到云端 */
+async function handleSyncUpload(): Promise<void> {
+  if (!isLoggedIn.value) {
+    showLoginModal.value = true
+    return
+  }
+
+  const snapshot = getProgressSnapshot()
+  const ok = await uploadProgress(examConfig.examId, snapshot)
+  alert(syncMessage.value || (ok ? '同步成功' : '同步失败'))
+}
+
+/** 从云端恢复进度 */
+async function handleSyncDownload(): Promise<void> {
+  if (!isLoggedIn.value) {
+    showLoginModal.value = true
+    return
+  }
+
+  const cloudData = await downloadProgress(examConfig.examId)
+  if (!cloudData) {
+    alert(syncMessage.value || '云端暂无刷题记录')
+    return
+  }
+
+  const merge = confirm('是否合并云端进度到本地？\n\n确定 = 合并保留本地已有记录\n取消 = 用云端进度覆盖本地')
+  const result = applyProgressData(cloudData, merge)
+  alert(`已从云端恢复：错题 ${result.stats.wrongCount} 道，收藏 ${result.stats.favCount} 道，已作答 ${result.stats.answeredCount} 道`)
 }
 
 /** 切换模式并关闭移动端设置面板 */

@@ -4,6 +4,8 @@ import { readFileSync, existsSync } from 'fs'
 import { fileURLToPath } from 'url'
 import path from 'path'
 import type { Question } from '../src/types/question'
+import authRoutes from './routes/auth'
+import progressRoutes from './routes/progress'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -55,6 +57,9 @@ app.get('/api/health', (_req, res) => {
     questionCount: questions.length,
   })
 })
+
+app.use('/api/auth', authRoutes)
+app.use('/api/progress', progressRoutes)
 
 const distPath = path.join(__dirname, '..', 'dist')
 

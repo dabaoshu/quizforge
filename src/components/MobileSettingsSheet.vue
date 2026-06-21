@@ -9,6 +9,19 @@
           </button>
         </div>
         <div class="mobile-sheet-body">
+          <div v-if="isLoggedIn" class="user-badge">👤 {{ username }}</div>
+          <button v-if="!isLoggedIn" type="button" class="sheet-action primary" @click="handleLogin">
+            🔐 登录 / 注册
+          </button>
+          <template v-else>
+            <button type="button" class="sheet-action" :disabled="syncing" @click="handleSyncUpload">
+              {{ syncing ? '同步中...' : '☁️ 同步到云端' }}
+            </button>
+            <button type="button" class="sheet-action" :disabled="syncing" @click="handleSyncDownload">
+              {{ syncing ? '获取中...' : '⬇️ 从云端恢复' }}
+            </button>
+            <button type="button" class="sheet-action" @click="handleLogout">退出登录</button>
+          </template>
           <button type="button" class="sheet-action primary" @click="handleJump">
             🚀 回到当前进度
           </button>
@@ -36,6 +49,9 @@
 const props = defineProps<{
   visible: boolean
   resetConfirmPending?: boolean
+  isLoggedIn?: boolean
+  username?: string
+  syncing?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -44,7 +60,35 @@ const emit = defineEmits<{
   resetProgress: []
   openImport: []
   exportProgress: []
+  openLogin: []
+  logout: []
+  syncUpload: []
+  syncDownload: []
 }>()
+
+/** 打开登录弹窗 */
+function handleLogin(): void {
+  emit('openLogin')
+  emit('close')
+}
+
+/** 上传进度到云端 */
+function handleSyncUpload(): void {
+  emit('syncUpload')
+  emit('close')
+}
+
+/** 从云端恢复进度 */
+function handleSyncDownload(): void {
+  emit('syncDownload')
+  emit('close')
+}
+
+/** 退出登录 */
+function handleLogout(): void {
+  emit('logout')
+  emit('close')
+}
 
 /** 跳转进度并关闭面板 */
 function handleJump(): void {
@@ -137,6 +181,21 @@ function handleReset(): void {
   background: var(--primary);
   border-color: var(--primary);
   color: white;
+}
+
+.sheet-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.user-badge {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-main);
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-radius: 12px;
+  text-align: center;
 }
 
 .sheet-action.danger {

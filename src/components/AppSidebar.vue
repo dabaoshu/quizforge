@@ -45,6 +45,17 @@
       </button>
     </nav>
     <div class="footer-info">
+      <div v-if="isLoggedIn" class="user-badge">👤 {{ username }}</div>
+      <button v-if="!isLoggedIn" class="login-btn" @click="emit('openLogin')">🔐 登录 / 注册</button>
+      <template v-else>
+        <button class="sync-btn" :disabled="syncing" @click="emit('syncUpload')">
+          {{ syncing ? '同步中...' : '☁️ 同步到云端' }}
+        </button>
+        <button class="sync-btn" :disabled="syncing" @click="emit('syncDownload')">
+          {{ syncing ? '获取中...' : '⬇️ 从云端恢复' }}
+        </button>
+        <button class="logout-btn" @click="emit('logout')">退出登录</button>
+      </template>
       <button class="jump-progress-btn" @click="jumpToCurrentProgress">🚀 回到当前进度</button>
       <button class="import-btn" @click="emit('openImport')">📥 导入历史数据</button>
       <button class="export-btn" @click="emit('exportProgress')">📤 导出进度备份</button>
@@ -68,6 +79,9 @@ defineProps<{
   wrongCount: number
   favCount: number
   resetConfirmPending?: boolean
+  isLoggedIn?: boolean
+  username?: string
+  syncing?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -76,6 +90,10 @@ const emit = defineEmits<{
   resetProgress: []
   openImport: []
   exportProgress: []
+  openLogin: []
+  logout: []
+  syncUpload: []
+  syncDownload: []
 }>()
 
 const switchMode = (mode: QuizMode) => emit('switchMode', mode)
@@ -84,6 +102,17 @@ const resetProgress = () => emit('resetProgress')
 </script>
 
 <style scoped>
+.user-badge {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-main);
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border-radius: var(--radius);
+  text-align: center;
+}
+
 .reset-btn.danger {
   color: #ef4444;
   border-color: #ef4444;

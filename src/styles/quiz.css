@@ -180,7 +180,10 @@ body {
 }
 
 .import-btn,
-.export-btn {
+.export-btn,
+.login-btn,
+.sync-btn,
+.logout-btn {
     background: transparent;
     border: 1px solid var(--border);
     color: var(--text-main);
@@ -194,11 +197,28 @@ body {
     margin-bottom: 12px;
 }
 
+.login-btn {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+}
+
 .import-btn:hover,
-.export-btn:hover {
+.export-btn:hover,
+.sync-btn:hover,
+.logout-btn:hover {
     background: #f8fafc;
     border-color: var(--primary);
     color: var(--primary);
+}
+
+.login-btn:hover {
+    background: #dbeafe;
+}
+
+.sync-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .reset-btn {

@@ -746,6 +746,8 @@ export function useQuiz() {
     previewImportProgress,
     importProgress,
     exportProgress,
+    getProgressSnapshot: getCurrentProgressData,
+    applyProgressData: applyImportedProgress,
     jumpToCurrentProgress,
     handleProgressClick,
     startExam,
