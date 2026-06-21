@@ -15,6 +15,24 @@
         <span class="star-icon">{{ isFav ? '★' : '☆' }}</span>
         {{ isFav ? '已收藏' : '收藏' }}
       </button>
+      <div v-else-if="mode === 'exam' && !showExamResult" class="exam-header-actions">
+        <button
+          class="exam-mark-btn"
+          :class="{ active: isExamMarked }"
+          type="button"
+          @click="emit('toggleExamMark')"
+        >
+          {{ isExamMarked ? '🚩 已标记' : '🏳 标记' }}
+        </button>
+        <button
+          v-if="isMobile"
+          class="exam-sheet-btn"
+          type="button"
+          @click="emit('openAnswerSheet')"
+        >
+          答题卡
+        </button>
+      </div>
     </div>
 
     <div class="q-content">
@@ -94,6 +112,7 @@ const props = defineProps<{
   examSelected: string
   currentSelection: Set<string>
   isFav: boolean
+  isExamMarked?: boolean
   showExamResult: boolean
   isMobile?: boolean
 }>()
@@ -107,6 +126,8 @@ const emit = defineEmits<{
   next: []
   submitExam: []
   exitReview: []
+  toggleExamMark: []
+  openAnswerSheet: []
 }>()
 
 /** 是否显示反馈区域 */
@@ -240,3 +261,35 @@ function handleOptionClick(key: string): void {
   emit('selectOption', key, props.question.type)
 }
 </script>
+
+<style scoped>
+.exam-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.exam-mark-btn,
+.exam-sheet-btn {
+  border: 1px solid var(--border);
+  background: white;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exam-mark-btn.active {
+  border-color: #f59e0b;
+  background: #fff7ed;
+  color: #92400e;
+}
+
+.exam-sheet-btn:hover,
+.exam-mark-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+</style>
