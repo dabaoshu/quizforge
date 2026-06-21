@@ -9,6 +9,13 @@
           </button>
         </div>
         <div class="mobile-sheet-body">
+          <TopicSelector
+            :topics="topics"
+            :current-topic-id="currentTopicId"
+            :loading="topicsLoading"
+            @switch-topic="handleSwitchTopic"
+            @open-import="handleImportTopic"
+          />
           <div v-if="isLoggedIn" class="user-badge">👤 {{ username }}</div>
           <button v-if="!isLoggedIn" type="button" class="sheet-action primary" @click="handleLogin">
             🔐 登录 / 注册
@@ -46,16 +53,24 @@
 </template>
 
 <script setup lang="ts">
+import type { TopicMeta } from '../types/topic'
+import TopicSelector from './TopicSelector.vue'
+
 const props = defineProps<{
   visible: boolean
   resetConfirmPending?: boolean
   isLoggedIn?: boolean
   username?: string
   syncing?: boolean
+  topics: TopicMeta[]
+  currentTopicId: string
+  topicsLoading?: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
+  switchTopic: [topicId: string]
+  openImportTopic: []
   jumpToCurrentProgress: []
   resetProgress: []
   openImport: []
@@ -65,6 +80,18 @@ const emit = defineEmits<{
   syncUpload: []
   syncDownload: []
 }>()
+
+/** 切换专题并关闭面板 */
+function handleSwitchTopic(topicId: string): void {
+  emit('switchTopic', topicId)
+  emit('close')
+}
+
+/** 打开导入专题弹窗 */
+function handleImportTopic(): void {
+  emit('openImportTopic')
+  emit('close')
+}
 
 /** 打开登录弹窗 */
 function handleLogin(): void {

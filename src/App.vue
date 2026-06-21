@@ -3,6 +3,9 @@
     <AppSidebar
       v-if="!isMobile"
       :exam-config="examConfig"
+      :topics="topics"
+      :current-topic-id="currentTopicId"
+      :topics-loading="topicsLoading"
       :mode="mode"
       :wrong-count="wrongCount"
       :fav-count="favCount"
@@ -19,11 +22,16 @@
       @logout="handleLogout"
       @sync-upload="handleSyncUpload"
       @sync-download="handleSyncDownload"
+      @switch-topic="handleSwitchTopic"
+      @open-import-topic="showImportTopicModal = true"
     />
 
     <MobileHeader
       v-if="isMobile"
       :exam-config="examConfig"
+      :topics="topics"
+      :current-topic-id="currentTopicId"
+      :topics-loading="topicsLoading"
       :mode-title="modeTitle"
       :show-timer="showTimer"
       :timer-urgent="timerUrgent"
@@ -32,12 +40,19 @@
       :progress-display="progressDisplay"
       @progress-click="handleProgressClick"
       @open-settings="showMobileSettings = true"
+      @switch-topic="handleSwitchTopic"
+      @open-import-topic="showImportTopicModal = true"
     />
 
-    <main
-      class="main-content"
-      :class="{ 'has-quiz-actions': isMobile && showQuizCard && !!currentQuestion }"
-    >
+    <div class="content-area">
+      <main
+        class="main-content"
+        :class="{
+          'main-content--with-sheet': showDesktopAnswerSheet,
+          'has-quiz-actions': isMobile && showQuizCard && !!currentQuestion,
+        }"
+      >
+        <div class="main-content-primary">
       <header v-if="!isMobile" class="top-bar">
         <h2>{{ modeTitle }}</h2>
         <div class="user-actions">
@@ -52,8 +67,9 @@
           <span
             v-if="showProgress"
             id="current-index-display"
-            title="点击查看进度/答题卡"
-            @click="handleProgressClick"
+            :title="showDesktopAnswerSheet ? '当前答题进度' : '点击查看进度/答题卡'"
+            :class="{ 'progress-static': showDesktopAnswerSheet }"
+            @click="handleDesktopProgressClick"
           >
             {{ progressDisplay }}
           </span>
@@ -76,6 +92,7 @@
         :exam-selected="currentExamSelected"
         :current-selection="currentSelection"
         :is-fav="isCurrentFav"
+        :is-exam-marked="isCurrentExamMarked"
         :show-exam-result="showExamResult"
         :is-mobile="isMobile"
         @toggle-fav="toggleFav"
@@ -86,6 +103,8 @@
         @next="nextQuestion"
         @submit-exam="submitExam"
         @exit-review="exitExamReview"
+        @toggle-exam-mark="toggleExamMark"
+        @open-answer-sheet="openAnswerSheet"
       />
 
       <EmptyState
@@ -95,7 +114,19 @@
         @back="switchMode('all')"
       />
 
-      <ExamStartState v-else-if="showExamStart" @start="startExam" />
+      <ExamStartState
+        v-else-if="showExamStart"
+        :has-saved-session="hasSavedExamSession"
+        :saved-session-summary="savedExamSessionSummary"
+        :exam-history-records="examHistoryRecords"
+        :questions="allQuestions"
+        @start="startExam"
+        @continue="continueExam"
+        @review-history="reviewHistoryExam"
+        @add-history-wrong="addHistoryWrongToBank"
+        @delete-history="removeExamHistoryRecord"
+        @clear-history="clearExamHistory"
+      />
 
       <ExamResultState
         v-else-if="showExamResult"
@@ -108,7 +139,24 @@
         @add-wrong="addAllExamWrongToBank"
         @exit="switchMode('all')"
       />
-    </main>
+        </div>
+
+        <aside v-if="showDesktopAnswerSheet" class="answer-sheet-sidebar">
+          <AnswerSheetPanel
+            :exam-questions="examQuestions"
+            :exam-answers="examAnswers"
+            :exam-marked-ids="examMarkedIds"
+            :current-index="currentIndex"
+            :mode="mode"
+            variant="sidebar"
+            @jump="jumpToExamQuestion"
+            @toggle-mark="toggleExamMarkByQuestionId"
+            @jump-next-unanswered="jumpToNextUnanswered"
+            @jump-next-marked="jumpToNextMarked"
+          />
+        </aside>
+      </main>
+    </div>
 
     <MobileTabBar
       v-if="isMobile"
@@ -124,6 +172,9 @@
       :is-logged-in="isLoggedIn"
       :username="user?.username"
       :syncing="syncing"
+      :topics="topics"
+      :current-topic-id="currentTopicId"
+      :topics-loading="topicsLoading"
       @close="showMobileSettings = false"
       @jump-to-current-progress="jumpToCurrentProgress"
       @reset-progress="resetProgress"
@@ -133,6 +184,8 @@
       @logout="handleLogout"
       @sync-upload="handleSyncUpload"
       @sync-download="handleSyncDownload"
+      @open-import-topic="showImportTopicModal = true"
+      @switch-topic="handleSwitchTopic"
     />
 
     <LoginModal
@@ -145,6 +198,14 @@
       @register="handleRegister"
     />
 
+    <ImportTopicModal
+      :visible="showImportTopicModal"
+      :is-mobile="isMobile"
+      :importing="importingTopic"
+      @close="showImportTopicModal = false"
+      @import="handleImportTopic"
+    />
+
     <ImportProgressModal
       ref="importModalRef"
       :visible="showImportModal"
@@ -155,14 +216,19 @@
     />
 
     <AnswerSheetModal
+      v-if="isMobile"
       :visible="showAnswerSheet"
       :exam-questions="examQuestions"
       :exam-answers="examAnswers"
+      :exam-marked-ids="examMarkedIds"
       :current-index="currentIndex"
       :mode="mode"
       :is-mobile="isMobile"
       @close="showAnswerSheet = false"
       @jump="jumpToExamQuestion"
+      @toggle-mark="toggleExamMarkByQuestionId"
+      @jump-next-unanswered="jumpToNextUnanswered"
+      @jump-next-marked="jumpToNextMarked"
     />
   </div>
 </template>
@@ -178,17 +244,20 @@ import EmptyState from './components/EmptyState.vue'
 import ExamStartState from './components/ExamStartState.vue'
 import ExamResultState from './components/ExamResultState.vue'
 import AnswerSheetModal from './components/AnswerSheetModal.vue'
+import AnswerSheetPanel from './components/AnswerSheetPanel.vue'
 import ImportProgressModal from './components/ImportProgressModal.vue'
+import ImportTopicModal from './components/ImportTopicModal.vue'
 import LoginModal from './components/LoginModal.vue'
 import { useQuiz } from './composables/useQuiz'
 import { useAuth } from './composables/useAuth'
 import { useProgressSync } from './composables/useProgressSync'
 import { useIsMobile } from './composables/useMediaQuery'
-import type { QuizMode } from './types/question'
+import type { QuizMode, Question } from './types/question'
 
 const isMobile = useIsMobile()
 const showMobileSettings = ref(false)
 const showImportModal = ref(false)
+const showImportTopicModal = ref(false)
 const showLoginModal = ref(false)
 const importModalRef = ref<InstanceType<typeof ImportProgressModal> | null>(null)
 
@@ -196,12 +265,16 @@ const auth = useAuth()
 const { user, loading: authLoading, error: authError, isLoggedIn, login, register, logout } = auth
 
 const progressSync = useProgressSync()
-const { syncing, syncMessage, uploadProgress, downloadProgress } = progressSync
+const { syncing, syncMessage, uploadAll, downloadAll } = progressSync
 
 const quiz = useQuiz()
 
 const {
   examConfig,
+  topics,
+  currentTopicId,
+  topicsLoading,
+  importingTopic,
   mode,
   wrongCount,
   favCount,
@@ -223,6 +296,7 @@ const {
   emptyStateDesc,
   showExamStart,
   showExamResult,
+  showExamAnswerSheet,
   examResultDesc,
   showReviewAllBtn,
   showAddWrongBtn,
@@ -231,6 +305,11 @@ const {
   showAnswerSheet,
   examQuestions,
   examAnswers,
+  examMarkedIds,
+  examHistoryRecords,
+  allQuestions,
+  hasSavedExamSession,
+  savedExamSessionSummary,
   favQuestionsIds,
   getQuestionStatus,
   switchMode,
@@ -252,9 +331,33 @@ const {
   submitExam,
   addAllExamWrongToBank,
   jumpToExamQuestion,
+  toggleExamMark,
+  toggleExamMarkByQuestionId,
+  jumpToNextUnanswered,
+  jumpToNextMarked,
+  openAnswerSheet,
+  continueExam,
+  reviewHistoryExam,
+  addHistoryWrongToBank,
+  removeExamHistoryRecord,
+  clearExamHistory,
+  applyExamHistoryFromCloud,
   reviewExamAll,
   exitExamReview,
+  switchTopic,
+  importTopic,
 } = quiz
+
+/** PC 端考试进行中是否在右侧常驻答题卡 */
+const showDesktopAnswerSheet = computed(
+  () => !isMobile.value && showExamAnswerSheet.value,
+)
+
+/** PC 端进度点击：右侧已有答题卡时不弹窗 */
+function handleDesktopProgressClick(): void {
+  if (showDesktopAnswerSheet.value) return
+  handleProgressClick()
+}
 
 /** 预览导入数据 */
 function handleImportPreview(input: string): void {
@@ -295,7 +398,7 @@ function handleLogout(): void {
   logout()
 }
 
-/** 上传本地进度到云端 */
+/** 上传本地进度与考试历史到云端 */
 async function handleSyncUpload(): Promise<void> {
   if (!isLoggedIn.value) {
     showLoginModal.value = true
@@ -303,26 +406,63 @@ async function handleSyncUpload(): Promise<void> {
   }
 
   const snapshot = getProgressSnapshot()
-  const ok = await uploadProgress(examConfig.examId, snapshot)
+  const ok = await uploadAll(examConfig.value.examId, snapshot, examHistoryRecords.value)
   alert(syncMessage.value || (ok ? '同步成功' : '同步失败'))
 }
 
-/** 从云端恢复进度 */
+/** 从云端恢复进度与考试历史 */
 async function handleSyncDownload(): Promise<void> {
   if (!isLoggedIn.value) {
     showLoginModal.value = true
     return
   }
 
-  const cloudData = await downloadProgress(examConfig.examId)
-  if (!cloudData) {
-    alert(syncMessage.value || '云端暂无刷题记录')
+  const { progress: cloudProgress, examHistory: cloudExamHistory } = await downloadAll(
+    examConfig.value.examId,
+  )
+
+  if (!cloudProgress && !cloudExamHistory) {
+    alert(syncMessage.value || '云端暂无刷题记录或考试历史')
     return
   }
 
-  const merge = confirm('是否合并云端进度到本地？\n\n确定 = 合并保留本地已有记录\n取消 = 用云端进度覆盖本地')
-  const result = applyProgressData(cloudData, merge)
-  alert(`已从云端恢复：错题 ${result.stats.wrongCount} 道，收藏 ${result.stats.favCount} 道，已作答 ${result.stats.answeredCount} 道`)
+  const merge = confirm(
+    '是否合并云端数据到本地？\n\n确定 = 合并保留本地已有记录\n取消 = 用云端数据覆盖本地',
+  )
+
+  const messages: string[] = []
+
+  if (cloudProgress) {
+    const result = applyProgressData(cloudProgress, merge)
+    messages.push(
+      `刷题进度：错题 ${result.stats.wrongCount} 道，收藏 ${result.stats.favCount} 道，已作答 ${result.stats.answeredCount} 道`,
+    )
+  }
+
+  if (cloudExamHistory) {
+    const count = applyExamHistoryFromCloud(cloudExamHistory, merge)
+    messages.push(`考试历史：${count} 条记录`)
+  }
+
+  alert(`已从云端恢复：${messages.join('；')}`)
+}
+
+/** 切换专题 */
+async function handleSwitchTopic(topicId: string): Promise<void> {
+  if (topicId === currentTopicId.value) return
+
+  const inExam = mode.value === 'exam' && !showExamResult.value
+  if (inExam && !confirm('切换专题将退出当前考试，确定继续吗？')) return
+
+  showMobileSettings.value = false
+  await switchTopic(topicId)
+}
+
+/** 导入专题题库 */
+async function handleImportTopic(title: string, questions: Question[]): Promise<void> {
+  const result = await importTopic(title, questions)
+  alert(result.message)
+  if (result.success) showImportTopicModal.value = false
 }
 
 /** 切换模式并关闭移动端设置面板 */
@@ -348,5 +488,11 @@ const currentExamSelected = computed(() => {
 const isCurrentFav = computed(() => {
   if (!currentQuestion.value) return false
   return favQuestionsIds.value.has(currentQuestion.value.id)
+})
+
+/** 当前考试题目是否已标记 */
+const isCurrentExamMarked = computed(() => {
+  if (!currentQuestion.value) return false
+  return examMarkedIds.value.has(currentQuestion.value.id)
 })
 </script>

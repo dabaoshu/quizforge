@@ -1,7 +1,17 @@
 <template>
   <header class="mobile-header">
     <div class="mobile-header-main">
-      <p class="mobile-app-title">{{ examConfig.title }}</p>
+      <select
+        class="mobile-topic-select"
+        :value="currentTopicId"
+        :disabled="topicsLoading || topics.length === 0"
+        @change="handleTopicChange"
+      >
+        <option v-if="topics.length === 0" value="">暂无专题</option>
+        <option v-for="topic in topics" :key="topic.id" :value="topic.id">
+          {{ topic.title }} ({{ topic.questionCount }}题)
+        </option>
+      </select>
       <h2 class="mobile-mode-title">{{ modeTitle }}</h2>
     </div>
     <div class="mobile-header-actions">
@@ -34,9 +44,13 @@
 
 <script setup lang="ts">
 import type { ExamConfig } from '../types/question'
+import type { TopicMeta } from '../types/topic'
 
 defineProps<{
   examConfig: ExamConfig
+  topics: TopicMeta[]
+  currentTopicId: string
+  topicsLoading?: boolean
   modeTitle: string
   showTimer: boolean
   timerUrgent: boolean
@@ -48,7 +62,15 @@ defineProps<{
 const emit = defineEmits<{
   progressClick: []
   openSettings: []
+  switchTopic: [topicId: string]
+  openImportTopic: []
 }>()
+
+/** 切换移动端专题 */
+function handleTopicChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value) emit('switchTopic', value)
+}
 </script>
 
 <style scoped>
@@ -75,13 +97,17 @@ const emit = defineEmits<{
   flex: 1;
 }
 
-.mobile-app-title {
-  font-size: 0.7rem;
-  color: var(--text-muted);
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.mobile-topic-select {
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-main);
+  background: white;
+  margin-bottom: 2px;
 }
 
 .mobile-mode-title {

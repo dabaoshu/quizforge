@@ -2,8 +2,15 @@
   <aside class="sidebar">
     <div class="logo">
       <span class="logo-icon">🤖</span>
-      <h1>{{ examConfig.title }}</h1>
+      <h1>QuizForge</h1>
     </div>
+    <TopicSelector
+      :topics="topics"
+      :current-topic-id="currentTopicId"
+      :loading="topicsLoading"
+      @switch-topic="emit('switchTopic', $event)"
+      @open-import="emit('openImportTopic')"
+    />
     <nav class="menu">
       <button
         id="nav-all"
@@ -72,9 +79,14 @@
 
 <script setup lang="ts">
 import type { ExamConfig, QuizMode } from '../types/question'
+import type { TopicMeta } from '../types/topic'
+import TopicSelector from './TopicSelector.vue'
 
 defineProps<{
   examConfig: ExamConfig
+  topics: TopicMeta[]
+  currentTopicId: string
+  topicsLoading?: boolean
   mode: QuizMode
   wrongCount: number
   favCount: number
@@ -86,6 +98,8 @@ defineProps<{
 
 const emit = defineEmits<{
   switchMode: [mode: QuizMode]
+  switchTopic: [topicId: string]
+  openImportTopic: []
   jumpToCurrentProgress: []
   resetProgress: []
   openImport: []

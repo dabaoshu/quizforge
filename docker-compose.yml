@@ -12,8 +12,9 @@ services:
       EXAM_TITLE: ${EXAM_TITLE:-AI训练师_三级}
       JWT_SECRET: ${JWT_SECRET:-please-change-this-secret-in-production}
     volumes:
-      # 挂载题库文件，修改后重启容器即可生效，无需重新构建镜像
+      # 挂载题库文件（首次启动会自动迁移到 topics/ 目录）
       - ./server/data/questions.json:/app/server/data/questions.json:ro
+      - ./server/data/topics:/app/server/data/topics
       # 持久化用户与刷题进度数据
       - ./server/data/runtime:/app/server/data/runtime
     restart: unless-stopped

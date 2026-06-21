@@ -1,11 +1,24 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { examConfig } from '../config/exam'
+import { examConfig as defaultExamConfig } from '../config/exam'
 import type {
   AnswerStatus,
+  ExamConfig,
+  ExamHistoryRecord,
   ExamPaperConfig,
+  ExamSessionData,
   Question,
   QuizMode,
 } from '../types/question'
+import {
+  appendExamHistoryRecord,
+  clearExamHistoryRecords,
+  deleteExamHistoryRecord,
+  loadExamHistoryRecords,
+  mergeExamHistoryRecords,
+  replaceExamHistoryRecords,
+} from '../utils/examHistoryStorage'
+import type { TopicMeta, TopicsListResponse, TopicQuestionsResponse } from '../types/topic'
+import { apiFetch } from '../utils/api'
 import {
   buildImportPreview,
   mergeProgressData,
@@ -15,12 +28,18 @@ import {
   type QuizProgressData,
 } from '../utils/quizStorage'
 
-const EXAM_DURATION = examConfig.examDuration
+const CURRENT_TOPIC_KEY = 'ai_quiz_current_topic_id'
+const DEFAULT_EXAM_DURATION = defaultExamConfig.examDuration
 
 /**
  * 刷题应用核心状态与业务逻辑
  */
 export function useQuiz() {
+  const examConfig = ref<ExamConfig>({ ...defaultExamConfig })
+  const topics = ref<TopicMeta[]>([])
+  const currentTopicId = ref('')
+  const topicsLoading = ref(false)
+  const importingTopic = ref(false)
   const allQuestions = ref<Question[]>([])
   const currentQuestions = ref<Question[]>([])
   const currentIndex = ref(0)
@@ -33,8 +52,12 @@ export function useQuiz() {
 
   const examQuestions = ref<Question[]>([])
   const examAnswers = ref<Record<string, string>>({})
-  const timeRemaining = ref(EXAM_DURATION)
+  const examMarkedIds = ref(new Set<string>())
+  const examVisitedIds = ref(new Set<string>())
+  const timeRemaining = ref(DEFAULT_EXAM_DURATION)
   const examWrongIds = ref<string[]>([])
+  const examHistoryRecords = ref<ExamHistoryRecord[]>([])
+  const examReviewFromHistory = ref(false)
   const examResultDesc = ref('')
   const showAddWrongBtn = ref(false)
   const showReviewAllBtn = ref(false)
@@ -49,8 +72,11 @@ export function useQuiz() {
   let resetConfirmTimeout: ReturnType<typeof setTimeout> | null = null
 
   const modeTitle = computed(() => {
+    if (mode.value === 'exam-review' && examReviewFromHistory.value) {
+      return '📖 历史试卷回顾'
+    }
     const titles: Record<QuizMode, string> = {
-      all: '📚 全部题库',
+      all: `📚 ${examConfig.value.title}`,
       wrong: '❌ 错题集',
       fav: '⭐ 收藏题集',
       exam: '⏱️ 模拟考试',
@@ -84,6 +110,15 @@ export function useQuiz() {
     () => mode.value === 'exam' && currentQuestions.value.length === 0 && !showExamResult.value,
   )
 
+  /** 考试进行中是否应展示答题卡（含 PC 侧栏 / 移动端弹窗） */
+  const showExamAnswerSheet = computed(() => {
+    const paperCount = Math.max(examQuestions.value.length, currentQuestions.value.length)
+    if (paperCount === 0) return false
+    if (mode.value === 'exam-review') return true
+    if (mode.value === 'exam' && !showExamResult.value) return true
+    return false
+  })
+
   const showTimer = computed(
     () => mode.value === 'exam' && currentQuestions.value.length > 0 && !showExamResult.value,
   )
@@ -101,9 +136,13 @@ export function useQuiz() {
   })
 
   const timerUrgent = computed(() => timeRemaining.value <= 300)
-  const progressDisplay = computed(
-    () => `${currentIndex.value + 1} / ${currentQuestions.value.length}`,
-  )
+  const progressDisplay = computed(() => {
+    const base = `${currentIndex.value + 1} / ${currentQuestions.value.length}`
+    if (mode.value === 'exam' && !showExamResult.value && currentQuestions.value.length > 0) {
+      return `${base} · 未答 ${examUnansweredCount.value}`
+    }
+    return base
+  })
 
   const emptyStateTitle = computed(() => (mode.value === 'fav' ? '暂无收藏' : '暂无题目'))
 
@@ -113,11 +152,206 @@ export function useQuiz() {
       : '当前列表中没有可练习的题目。',
   )
 
+  const examAnsweredCount = computed(
+    () => examQuestions.value.filter((q) => !!examAnswers.value[q.id]).length,
+  )
+
+  const examUnansweredCount = computed(
+    () => examQuestions.value.length - examAnsweredCount.value,
+  )
+
+  const examMarkedCount = computed(() => examMarkedIds.value.size)
+
+  const savedExamSession = computed(() => readExamSession())
+
+  const hasSavedExamSession = computed(() => savedExamSession.value !== null)
+
+  const savedExamSessionSummary = computed(() => {
+    const session = savedExamSession.value
+    if (!session) return ''
+    const answered = Object.keys(session.answers).filter((id) => session.answers[id]).length
+    const marked = session.markedIds.length
+    const remaining = session.questionIds.length - answered
+    return `共 ${session.questionIds.length} 题，已答 ${answered} 题，未答 ${remaining} 题，标记 ${marked} 题`
+  })
+
+  /**
+   * 获取考试会话 localStorage 键名
+   */
+  function getExamSessionKey(): string {
+    return getStorageKey('ai_quiz_exam_session')
+  }
+
+  /**
+   * 读取进行中的考试会话
+   */
+  function readExamSession(): ExamSessionData | null {
+    const raw = localStorage.getItem(getExamSessionKey())
+    if (!raw) return null
+
+    try {
+      const parsed = JSON.parse(raw) as ExamSessionData
+      if (!Array.isArray(parsed.questionIds) || parsed.questionIds.length === 0) return null
+      return parsed
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 持久化进行中的考试会话
+   */
+  function saveExamSession(): void {
+    if (mode.value !== 'exam' || examQuestions.value.length === 0 || showExamResult.value) return
+
+    const data: ExamSessionData = {
+      questionIds: examQuestions.value.map((q) => q.id),
+      answers: { ...examAnswers.value },
+      markedIds: [...examMarkedIds.value],
+      visitedIds: [...examVisitedIds.value],
+      currentIndex: currentIndex.value,
+      timeRemaining: timeRemaining.value,
+      savedAt: new Date().toISOString(),
+    }
+    localStorage.setItem(getExamSessionKey(), JSON.stringify(data))
+  }
+
+  /**
+   * 清除进行中的考试会话
+   */
+  function clearExamSession(): void {
+    localStorage.removeItem(getExamSessionKey())
+  }
+
+  /**
+   * 记录当前考试题目已浏览
+   */
+  function markExamQuestionVisited(index = currentIndex.value): void {
+    const q = examQuestions.value[index]
+    if (!q) return
+    examVisitedIds.value = new Set([...examVisitedIds.value, q.id])
+    saveExamSession()
+  }
+
+  /**
+   * 刷新当前专题的考试历史
+   */
+  function refreshExamHistory(): void {
+    examHistoryRecords.value = loadExamHistoryRecords(examConfig.value.examId)
+  }
+
+  /**
+   * 生成考试历史记录 ID
+   */
+  function createExamHistoryId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    return `exam_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  }
+
+  /**
+   * 保存本次交卷记录到历史
+   */
+  function saveExamHistoryRecord(payload: {
+    score: number
+    wrongIds: string[]
+    unanswered: number
+    usedTime: number
+  }): void {
+    const record: ExamHistoryRecord = {
+      id: createExamHistoryId(),
+      topicId: examConfig.value.examId,
+      topicTitle: examConfig.value.title,
+      submittedAt: new Date().toISOString(),
+      score: payload.score,
+      totalCount: examQuestions.value.length,
+      usedTimeSeconds: payload.usedTime,
+      unansweredCount: payload.unanswered,
+      questionIds: examQuestions.value.map((q) => q.id),
+      answers: { ...examAnswers.value },
+      wrongIds: payload.wrongIds,
+    }
+
+    examHistoryRecords.value = appendExamHistoryRecord(examConfig.value.examId, record)
+  }
+
+  /**
+   * 回顾历史试卷
+   */
+  function reviewHistoryExam(recordId: string): void {
+    const record = examHistoryRecords.value.find((item) => item.id === recordId)
+    if (!record) return
+
+    const questionMap = new Map(allQuestions.value.map((q) => [q.id, q]))
+    const paper = record.questionIds
+      .map((id) => questionMap.get(id))
+      .filter((q): q is Question => !!q)
+
+    if (paper.length === 0) {
+      alert('历史试卷题目已不存在于当前题库，无法回顾')
+      return
+    }
+
+    examQuestions.value = paper
+    examAnswers.value = { ...record.answers }
+    examReviewFromHistory.value = true
+    mode.value = 'exam-review'
+    currentQuestions.value = paper
+    currentIndex.value = 0
+    currentSelection.value = new Set()
+    showExamResult.value = false
+  }
+
+  /**
+   * 将历史考试错题加入错题集
+   */
+  function addHistoryWrongToBank(recordId: string): void {
+    const record = examHistoryRecords.value.find((item) => item.id === recordId)
+    if (!record || record.wrongIds.length === 0) return
+
+    record.wrongIds.forEach((id) => wrongQuestionsIds.value.add(id))
+    wrongQuestionsIds.value = new Set(wrongQuestionsIds.value)
+    saveStorage()
+    alert(`已将 ${record.wrongIds.length} 道历史错题加入错题集`)
+  }
+
+  /**
+   * 删除单条考试历史
+   */
+  function removeExamHistoryRecord(recordId: string): void {
+    examHistoryRecords.value = deleteExamHistoryRecord(examConfig.value.examId, recordId)
+  }
+
+  /**
+   * 清空考试历史
+   */
+  function clearExamHistory(): void {
+    clearExamHistoryRecords(examConfig.value.examId)
+    examHistoryRecords.value = []
+  }
+
+  /**
+   * 应用云端考试历史到本地
+   */
+  function applyExamHistoryFromCloud(records: ExamHistoryRecord[], merge: boolean): number {
+    if (merge) {
+      examHistoryRecords.value = mergeExamHistoryRecords(
+        examConfig.value.examId,
+        examHistoryRecords.value,
+        records,
+      )
+    } else {
+      examHistoryRecords.value = replaceExamHistoryRecords(examConfig.value.examId, records)
+    }
+    return examHistoryRecords.value.length
+  }
+
   /**
    * 获取 localStorage 键名
    */
   function getStorageKey(key: string): string {
-    return `${key}_${examConfig.examId}`
+    return `${key}_${examConfig.value.examId}`
   }
 
   /** 迁移旧版 localStorage 数据 */
@@ -237,9 +471,11 @@ export function useQuiz() {
           ...examAnswers.value,
           [q.id]: [...selection].sort().join(''),
         }
+        saveExamSession()
       }
     } else if (mode.value === 'exam') {
       examAnswers.value = { ...examAnswers.value, [q.id]: key }
+      saveExamSession()
       setTimeout(() => nextQuestion(), 300)
     } else {
       submitAnswer(key)
@@ -367,7 +603,7 @@ export function useQuiz() {
    */
   function getCurrentProgressData(): QuizProgressData {
     return {
-      examId: examConfig.examId,
+      examId: examConfig.value.examId,
       wrongIds: [...wrongQuestionsIds.value],
       favIds: [...favQuestionsIds.value],
       answeredStatus: { ...answeredStatus.value },
@@ -440,7 +676,7 @@ export function useQuiz() {
    */
   function exportProgress(): void {
     const json = serializeQuizProgress(
-      examConfig.examId,
+      examConfig.value.examId,
       [...wrongQuestionsIds.value],
       [...favQuestionsIds.value],
       answeredStatus.value,
@@ -451,7 +687,7 @@ export function useQuiz() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `quiz-progress-${examConfig.examId}-${Date.now()}.json`
+    link.download = `quiz-progress-${examConfig.value.examId}-${Date.now()}.json`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -523,7 +759,7 @@ export function useQuiz() {
   /** 生成模拟考试试卷 */
   function generateExam(): Question[] {
     let config: ExamPaperConfig = { 单选题: 80, 判断题: 20 }
-    const examId = examConfig.examId
+    const examId = examConfig.value.examId
 
     if (examId.includes('三级') || examId.includes('3级')) {
       config = { 单选题: 70, 判断题: 10, 多选题: 20 }
@@ -559,28 +795,71 @@ export function useQuiz() {
 
   /** 开始模拟考试 */
   function startExam(): void {
+    clearExamSession()
     const paper = generateExam()
     if (paper.length === 0) {
       alert('题库为空，无法组卷！')
       return
     }
 
+    beginExam(paper)
+  }
+
+  /**
+   * 继续未完成的模拟考试
+   */
+  function continueExam(): boolean {
+    const session = readExamSession()
+    if (!session) return false
+
+    const questionMap = new Map(allQuestions.value.map((q) => [q.id, q]))
+    const paper = session.questionIds
+      .map((id) => questionMap.get(id))
+      .filter((q): q is Question => !!q)
+
+    if (paper.length === 0) {
+      clearExamSession()
+      return false
+    }
+
+    beginExam(paper, session)
+    return true
+  }
+
+  /**
+   * 启动考试并恢复会话数据
+   */
+  function beginExam(paper: Question[], session?: ExamSessionData): void {
     examQuestions.value = paper
-    examAnswers.value = {}
+    examAnswers.value = session ? { ...session.answers } : {}
+    examMarkedIds.value = new Set(session?.markedIds ?? [])
+    examVisitedIds.value = new Set(session?.visitedIds ?? [])
     currentQuestions.value = paper
-    currentIndex.value = 0
+    currentIndex.value = session ? Math.min(session.currentIndex, paper.length - 1) : 0
     currentSelection.value = new Set()
     showExamResult.value = false
-    startTimer()
+    markExamQuestionVisited(currentIndex.value)
+
+    if (session) {
+      timeRemaining.value = Math.max(0, session.timeRemaining)
+      startTimer(false)
+    } else {
+      startTimer(true)
+    }
+
+    saveExamSession()
   }
 
   /** 启动考试计时器 */
-  function startTimer(): void {
-    timeRemaining.value = EXAM_DURATION
+  function startTimer(resetDuration = true): void {
+    if (resetDuration) {
+      timeRemaining.value = examConfig.value.examDuration
+    }
     if (examTimerInterval) clearInterval(examTimerInterval)
 
     examTimerInterval = setInterval(() => {
       timeRemaining.value--
+      saveExamSession()
       if (timeRemaining.value <= 0) {
         if (examTimerInterval) clearInterval(examTimerInterval)
         alert('考试时间到，系统将自动交卷！')
@@ -600,8 +879,10 @@ export function useQuiz() {
   /** 交卷 */
   function submitExam(): void {
     stopTimer()
+    clearExamSession()
     let score = 0
     const wrongIds: string[] = []
+    const newWrongIds: string[] = []
 
     examQuestions.value.forEach((q) => {
       const selected = examAnswers.value[q.id] || ''
@@ -612,21 +893,27 @@ export function useQuiz() {
           next.delete(q.id)
           wrongQuestionsIds.value = next
         }
-      } else if (!wrongQuestionsIds.value.has(q.id)) {
+      } else {
         wrongIds.push(q.id)
+        if (!wrongQuestionsIds.value.has(q.id)) {
+          newWrongIds.push(q.id)
+        }
       }
     })
 
-    examWrongIds.value = wrongIds
+    examWrongIds.value = newWrongIds
     saveStorage()
 
-    const usedTime = EXAM_DURATION - timeRemaining.value
+    const usedTime = examConfig.value.examDuration - timeRemaining.value
     const um = Math.floor(usedTime / 60).toString().padStart(2, '0')
     const us = (usedTime % 60).toString().padStart(2, '0')
+    const unanswered = examQuestions.value.filter((q) => !examAnswers.value[q.id]).length
 
-    examResultDesc.value = `得分：<b>${score} / ${examQuestions.value.length}</b><br>用时：${um}:${us}<br>本次新增错题：${wrongIds.length}道`
+    saveExamHistoryRecord({ score, wrongIds, unanswered, usedTime })
+
+    examResultDesc.value = `得分：<b>${score} / ${examQuestions.value.length}</b><br>用时：${um}:${us}<br>未作答：${unanswered} 道<br>本次错题：${wrongIds.length} 道`
     showReviewAllBtn.value = true
-    showAddWrongBtn.value = wrongIds.length > 0
+    showAddWrongBtn.value = newWrongIds.length > 0
     addWrongBtnText.value = '一键加入错题集'
     addWrongBtnDisabled.value = false
     showExamResult.value = true
@@ -649,10 +936,78 @@ export function useQuiz() {
     showAnswerSheet.value = false
     currentIndex.value = index
     currentSelection.value = new Set()
+    markExamQuestionVisited(index)
+  }
+
+  /**
+   * 切换当前题目标记状态
+   */
+  function toggleExamMark(): void {
+    const q = currentQuestion.value
+    if (!q || mode.value !== 'exam') return
+
+    toggleExamMarkByQuestionId(q.id)
+  }
+
+  /**
+   * 按题目 ID 切换标记
+   */
+  function toggleExamMarkByQuestionId(questionId: string): void {
+    if (mode.value !== 'exam') return
+
+    const next = new Set(examMarkedIds.value)
+    if (next.has(questionId)) next.delete(questionId)
+    else next.add(questionId)
+    examMarkedIds.value = next
+    saveExamSession()
+  }
+
+  /**
+   * 跳转到下一道未答题
+   */
+  function jumpToNextUnanswered(): void {
+    if (examQuestions.value.length === 0) return
+
+    const start = currentIndex.value + 1
+    for (let offset = 0; offset < examQuestions.value.length; offset++) {
+      const index = (start + offset) % examQuestions.value.length
+      const q = examQuestions.value[index]
+      if (!examAnswers.value[q.id]) {
+        jumpToExamQuestion(index)
+        return
+      }
+    }
+    alert('所有题目均已作答')
+  }
+
+  /**
+   * 跳转到下一道标记题
+   */
+  function jumpToNextMarked(): void {
+    if (examMarkedIds.value.size === 0) {
+      alert('暂无标记题目')
+      return
+    }
+
+    const start = currentIndex.value + 1
+    for (let offset = 0; offset < examQuestions.value.length; offset++) {
+      const index = (start + offset) % examQuestions.value.length
+      const q = examQuestions.value[index]
+      if (examMarkedIds.value.has(q.id)) {
+        jumpToExamQuestion(index)
+        return
+      }
+    }
+  }
+
+  /** 打开答题卡 */
+  function openAnswerSheet(): void {
+    showAnswerSheet.value = true
   }
 
   /** 回顾整卷 */
   function reviewExamAll(): void {
+    examReviewFromHistory.value = false
     mode.value = 'exam-review'
     currentQuestions.value = examQuestions.value
     currentIndex.value = 0
@@ -662,23 +1017,127 @@ export function useQuiz() {
 
   /** 结束试卷回顾 */
   function exitExamReview(): void {
+    if (examReviewFromHistory.value) {
+      examReviewFromHistory.value = false
+      mode.value = 'exam'
+      currentQuestions.value = []
+      showExamResult.value = false
+      return
+    }
+
     showExamResult.value = true
     mode.value = 'exam'
     currentQuestions.value = []
   }
 
-  /** 初始化加载题库 */
-  async function init(): Promise<void> {
+  /**
+   * 切换专题并加载对应题库与进度
+   */
+  async function switchTopic(
+    topicId: string,
+    options?: { skipPersist?: boolean },
+  ): Promise<void> {
+    if (mode.value === 'exam') stopTimer()
+    showExamResult.value = false
+    loadError.value = ''
+
     try {
-      const response = await fetch('/api/questions')
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
-      allQuestions.value = (await response.json()) as Question[]
+      const response = await apiFetch<TopicQuestionsResponse>(
+        `/api/topics/${encodeURIComponent(topicId)}/questions`,
+      )
+
+      currentTopicId.value = topicId
+      examConfig.value = {
+        examId: response.topic.id,
+        title: response.topic.title,
+        examDuration: response.topic.examDuration ?? DEFAULT_EXAM_DURATION,
+      }
+      allQuestions.value = response.questions
+
+      if (!options?.skipPersist) {
+        localStorage.setItem(CURRENT_TOPIC_KEY, topicId)
+      }
+
+      wrongQuestionsIds.value = new Set()
+      favQuestionsIds.value = new Set()
+      answeredStatus.value = {}
+      currentIndex.value = 0
+      lastAllIndex.value = 0
+      examQuestions.value = []
+      examAnswers.value = {}
+      examMarkedIds.value = new Set()
+      examVisitedIds.value = new Set()
+      clearExamSession()
+      currentQuestions.value = []
+
       migrateOldData()
       loadStorage()
+      refreshExamHistory()
       switchMode('all', false)
     } catch (error) {
-      console.error('Failed to load questions:', error)
-      loadError.value = '加载题目失败，请检查后端服务是否已启动。'
+      console.error('Failed to load topic:', error)
+      loadError.value = error instanceof Error ? error.message : '加载专题失败'
+    }
+  }
+
+  /**
+   * 导入新专题题库
+   */
+  async function importTopic(
+    title: string,
+    questions: Question[],
+  ): Promise<{ success: boolean; message: string }> {
+    importingTopic.value = true
+    try {
+      const result = await apiFetch<{ topic: TopicMeta }>('/api/topics', {
+        method: 'POST',
+        body: JSON.stringify({ title, questions }),
+      })
+      const list = await apiFetch<TopicsListResponse>('/api/topics')
+      topics.value = list.topics
+      await switchTopic(result.topic.id)
+      return {
+        success: true,
+        message: `专题「${result.topic.title}」导入成功，共 ${result.topic.questionCount} 题`,
+      }
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : '导入专题失败',
+      }
+    } finally {
+      importingTopic.value = false
+    }
+  }
+
+  /** 初始化加载专题列表与题库 */
+  async function init(): Promise<void> {
+    topicsLoading.value = true
+    loadError.value = ''
+
+    try {
+      const data = await apiFetch<TopicsListResponse>('/api/topics')
+      topics.value = data.topics
+
+      const savedTopicId = localStorage.getItem(CURRENT_TOPIC_KEY)
+      const targetTopicId =
+        (savedTopicId && data.topics.some((topic) => topic.id === savedTopicId) && savedTopicId) ||
+        data.defaultTopicId ||
+        data.topics[0]?.id ||
+        ''
+
+      if (!targetTopicId) {
+        loadError.value = '暂无可用专题，请先导入题库。'
+        return
+      }
+
+      await switchTopic(targetTopicId, { skipPersist: true })
+      localStorage.setItem(CURRENT_TOPIC_KEY, targetTopicId)
+    } catch (error) {
+      console.error('Failed to load topics:', error)
+      loadError.value = '加载专题失败，请检查后端服务是否已启动。'
+    } finally {
+      topicsLoading.value = false
     }
   }
 
@@ -695,10 +1154,18 @@ export function useQuiz() {
     } else {
       currentSelection.value = new Set()
     }
+
+    if (mode.value === 'exam' && !showExamResult.value) {
+      markExamQuestionVisited()
+    }
   })
 
   return {
     examConfig,
+    topics,
+    currentTopicId,
+    topicsLoading,
+    importingTopic,
     allQuestions,
     currentQuestions,
     currentIndex,
@@ -709,8 +1176,17 @@ export function useQuiz() {
     currentSelection,
     examQuestions,
     examAnswers,
+    examMarkedIds,
+    examVisitedIds,
+    examAnsweredCount,
+    examUnansweredCount,
+    examMarkedCount,
+    hasSavedExamSession,
+    savedExamSessionSummary,
     timeRemaining,
     examWrongIds,
+    examHistoryRecords,
+    examReviewFromHistory,
     loadError,
     showAnswerSheet,
     resetConfirmPending,
@@ -722,6 +1198,7 @@ export function useQuiz() {
     showEmptyState,
     showExamStart,
     showExamResult,
+    showExamAnswerSheet,
     showTimer,
     showProgress,
     timerDisplay,
@@ -754,7 +1231,20 @@ export function useQuiz() {
     submitExam,
     addAllExamWrongToBank,
     jumpToExamQuestion,
+    toggleExamMark,
+    toggleExamMarkByQuestionId,
+    jumpToNextUnanswered,
+    jumpToNextMarked,
+    openAnswerSheet,
+    continueExam,
     reviewExamAll,
     exitExamReview,
+    reviewHistoryExam,
+    addHistoryWrongToBank,
+    removeExamHistoryRecord,
+    clearExamHistory,
+    applyExamHistoryFromCloud,
+    switchTopic,
+    importTopic,
   }
 }
