@@ -33,6 +33,30 @@ export interface SyncUploadResponse {
   }
 }
 
+/** 云端考试历史响应 */
+export interface CloudExamHistoryResponse {
+  examId: string
+  records: import('./question').ExamHistoryRecord[]
+  updatedAt: string
+  stats: {
+    recordCount: number
+    latestScore: number
+    latestTotal: number
+  }
+}
+
+/** 考试历史上传响应 */
+export interface SyncExamHistoryUploadResponse {
+  message: string
+  examId: string
+  updatedAt: string
+  stats: {
+    recordCount: number
+    latestScore: number
+    latestTotal: number
+  }
+}
+
 /** API 错误响应 */
 export interface ApiErrorResponse {
   message: string

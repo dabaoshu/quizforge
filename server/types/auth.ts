@@ -1,4 +1,5 @@
 import type { AnswerStatus } from '../../src/types/question'
+import type { ExamHistoryRecord } from '../../src/types/question'
 
 /** 用户记录 */
 export interface UserRecord {
@@ -16,6 +17,14 @@ export interface ProgressRecord {
   favIds: string[]
   answeredStatus: Record<string, AnswerStatus>
   lastIndex: number
+  updatedAt: string
+}
+
+/** 云端模拟考试历史 */
+export interface ExamHistoryCloudRecord {
+  userId: string
+  examId: string
+  records: ExamHistoryRecord[]
   updatedAt: string
 }
 

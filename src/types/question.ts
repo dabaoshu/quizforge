@@ -30,3 +30,29 @@ export interface ExamConfig {
 
 /** 组卷题型配置 */
 export type ExamPaperConfig = Record<string, number>
+
+/** 进行中的模拟考试会话（本地持久化） */
+export interface ExamSessionData {
+  questionIds: string[]
+  answers: Record<string, string>
+  markedIds: string[]
+  visitedIds: string[]
+  currentIndex: number
+  timeRemaining: number
+  savedAt: string
+}
+
+/** 已完成的模拟考试历史记录 */
+export interface ExamHistoryRecord {
+  id: string
+  topicId: string
+  topicTitle: string
+  submittedAt: string
+  score: number
+  totalCount: number
+  usedTimeSeconds: number
+  unansweredCount: number
+  questionIds: string[]
+  answers: Record<string, string>
+  wrongIds: string[]
+}

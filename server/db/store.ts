@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import type { ProgressRecord, UserRecord } from '../types/auth'
+import type { ProgressRecord, UserRecord, ExamHistoryCloudRecord } from '../types/auth'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = path.join(__dirname, '..', 'data', 'runtime')
 const USERS_FILE = path.join(DATA_DIR, 'users.json')
 const PROGRESS_DIR = path.join(DATA_DIR, 'progress')
+const EXAM_HISTORY_DIR = path.join(DATA_DIR, 'exam-history')
 
 interface UsersFile {
   users: UserRecord[]
@@ -18,6 +19,7 @@ interface UsersFile {
 function ensureDataDirs(): void {
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })
   if (!existsSync(PROGRESS_DIR)) mkdirSync(PROGRESS_DIR, { recursive: true })
+  if (!existsSync(EXAM_HISTORY_DIR)) mkdirSync(EXAM_HISTORY_DIR, { recursive: true })
   if (!existsSync(USERS_FILE)) {
     writeFileSync(USERS_FILE, JSON.stringify({ users: [] satisfies UserRecord[] }, null, 2), 'utf-8')
   }
@@ -96,6 +98,34 @@ export function readProgress(userId: string, examId: string): ProgressRecord | n
 export function saveProgress(record: ProgressRecord): ProgressRecord {
   ensureDataDirs()
   const filePath = getProgressFilePath(record.userId, record.examId)
+  writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8')
+  return record
+}
+
+/**
+ * 获取考试历史文件路径
+ */
+function getExamHistoryFilePath(userId: string, examId: string): string {
+  const safeExamId = encodeURIComponent(examId)
+  return path.join(EXAM_HISTORY_DIR, `${userId}__${safeExamId}.json`)
+}
+
+/**
+ * 读取用户模拟考试历史
+ */
+export function readExamHistory(userId: string, examId: string): ExamHistoryCloudRecord | null {
+  ensureDataDirs()
+  const filePath = getExamHistoryFilePath(userId, examId)
+  if (!existsSync(filePath)) return null
+  return JSON.parse(readFileSync(filePath, 'utf-8')) as ExamHistoryCloudRecord
+}
+
+/**
+ * 保存用户模拟考试历史
+ */
+export function saveExamHistory(record: ExamHistoryCloudRecord): ExamHistoryCloudRecord {
+  ensureDataDirs()
+  const filePath = getExamHistoryFilePath(record.userId, record.examId)
   writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8')
   return record
 }
