@@ -1,0 +1,33 @@
+# 从 Hub 拉取镜像运行（不本地 build）
+# 用法: docker compose -p quizforge -f docker-compose.hub.yml --env-file .env up -d
+
+services:
+  quizforge:
+    image: ${DOCKER_IMAGE:-dabaoshu/quizforge:latest}
+    container_name: quizforge
+    ports:
+      - "${APP_HOST_PORT:-18200}:3000"
+    environment:
+      PORT: 3000
+      EXAM_ID: ${EXAM_ID:-AI训练师_三级}
+      EXAM_TITLE: ${EXAM_TITLE:-AI训练师_三级}
+      JWT_SECRET: ${JWT_SECRET:-please-change-this-secret-in-production}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    volumes:
+      # 宿主机必须先存在 questions.json 文件，见 questions-题库部署说明.md
+      - ./server/data/questions.json:/app/server/data/questions.json:ro
+      - ./server/data/topics:/app/server/data/topics
+      - ./server/data/runtime:/app/server/data/runtime
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
