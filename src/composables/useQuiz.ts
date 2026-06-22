@@ -1,5 +1,9 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { examConfig as defaultExamConfig } from '../config/exam'
+import {
+  SPECIAL_TRAIN_GRADUATE_THRESHOLD,
+  SPECIAL_TRAIN_GROUP_SIZE,
+} from '../config/specialTrain'
 import type {
   AnswerStatus,
   ExamConfig,
@@ -8,6 +12,8 @@ import type {
   ExamSessionData,
   Question,
   QuizMode,
+  SpecialTrainView,
+  WrongQuestionHistoryEntry,
 } from '../types/question'
 import {
   appendExamHistoryRecord,
@@ -47,6 +53,10 @@ export function useQuiz() {
   const mode = ref<QuizMode>('all')
   const wrongQuestionsIds = ref(new Set<string>())
   const favQuestionsIds = ref(new Set<string>())
+  const wrongCorrectCounts = ref<Record<string, number>>({})
+  const wrongQuestionHistory = ref<WrongQuestionHistoryEntry[]>([])
+  const specialTrainPassedIds = ref(new Set<string>())
+  const specialTrainView = ref<SpecialTrainView>('practice')
   const answeredStatus = ref<Record<string, AnswerStatus>>({})
   const currentSelection = ref(new Set<string>())
 
@@ -79,6 +89,7 @@ export function useQuiz() {
       all: `📚 ${examConfig.value.title}`,
       wrong: '❌ 错题集',
       fav: '⭐ 收藏题集',
+      'special-train': '🎯 错题和收藏题专训',
       exam: '⏱️ 模拟考试',
       'exam-review': '📖 试卷回顾',
     }
@@ -87,11 +98,13 @@ export function useQuiz() {
 
   const wrongCount = computed(() => wrongQuestionsIds.value.size)
   const favCount = computed(() => favQuestionsIds.value.size)
+  const specialTrainPoolCount = computed(() => getSpecialTrainPoolIds().size)
+  const specialTrainPassedCount = computed(() => specialTrainPassedIds.value.size)
   const currentQuestion = computed(() => currentQuestions.value[currentIndex.value] ?? null)
 
   const showQuizCard = computed(() => {
     if (mode.value === 'exam' && currentQuestions.value.length === 0) return false
-    if (mode.value === 'wrong' || mode.value === 'fav') {
+    if (mode.value === 'wrong' || mode.value === 'fav' || mode.value === 'special-train') {
       return currentQuestions.value.length > 0
     }
     if (mode.value === 'exam-review') return true
@@ -101,7 +114,10 @@ export function useQuiz() {
   })
 
   const showEmptyState = computed(() => {
-    return (mode.value === 'wrong' || mode.value === 'fav') && currentQuestions.value.length === 0
+    return (
+      (mode.value === 'wrong' || mode.value === 'fav' || mode.value === 'special-train') &&
+      currentQuestions.value.length === 0
+    )
   })
 
   const showExamResult = ref(false)
@@ -141,16 +157,47 @@ export function useQuiz() {
     if (mode.value === 'exam' && !showExamResult.value && currentQuestions.value.length > 0) {
       return `${base} · 未答 ${examUnansweredCount.value}`
     }
+    if (mode.value === 'special-train' && specialTrainView.value !== 'practice') {
+      const viewLabel = specialTrainView.value === 'pending' ? '未通过' : '已通过'
+      return `${viewLabel} · ${base}`
+    }
     return base
   })
 
-  const emptyStateTitle = computed(() => (mode.value === 'fav' ? '暂无收藏' : '暂无题目'))
+  const emptyStateTitle = computed(() => {
+    if (mode.value === 'fav') return '暂无收藏'
+    if (mode.value === 'special-train') {
+      if (specialTrainView.value === 'passed') return '暂无已通过题目'
+      if (specialTrainView.value === 'pending') return '暂无未通过题目'
+      return '暂无可专训题目'
+    }
+    return '暂无题目'
+  })
 
-  const emptyStateDesc = computed(() =>
-    mode.value === 'fav'
-      ? '还没有收藏任何题目，在刷题时点击 ☆ 可收藏题目。'
-      : '当前列表中没有可练习的题目。',
-  )
+  const emptyStateDesc = computed(() => {
+    if (mode.value === 'fav') {
+      return '还没有收藏任何题目，在刷题时点击 ☆ 可收藏题目。'
+    }
+    if (mode.value === 'special-train') {
+      const basePool = getSpecialTrainBaseIds()
+      if (basePool.size === 0) {
+        return '错题集和收藏题集均为空，请先刷题积累错题或收藏题目后再来专训。'
+      }
+      if (specialTrainView.value === 'passed') {
+        return '还没有题目达到专训通过标准（累计答对 5 次），继续随机练习吧。'
+      }
+      if (specialTrainView.value === 'pending') {
+        return '太棒了！专训池中所有题目均已通过，可在「已通过」分类中查看。'
+      }
+      if (specialTrainPoolCount.value === 0) {
+        return '专训池中所有题目均已通过，请切换到「已通过」分类查看，或返回全部题库。'
+      }
+      return '当前没有可抽取的专训题目。'
+    }
+    return '当前列表中没有可练习的题目。'
+  })
+
+  const showSpecialTrainViewBar = computed(() => mode.value === 'special-train')
 
   const examAnsweredCount = computed(
     () => examQuestions.value.filter((q) => !!examAnswers.value[q.id]).length,
@@ -310,8 +357,7 @@ export function useQuiz() {
     const record = examHistoryRecords.value.find((item) => item.id === recordId)
     if (!record || record.wrongIds.length === 0) return
 
-    record.wrongIds.forEach((id) => wrongQuestionsIds.value.add(id))
-    wrongQuestionsIds.value = new Set(wrongQuestionsIds.value)
+    record.wrongIds.forEach((id) => addQuestionToWrongBank(id))
     saveStorage()
     alert(`已将 ${record.wrongIds.length} 道历史错题加入错题集`)
   }
@@ -388,6 +434,21 @@ export function useQuiz() {
       lastAllIndex.value = parseInt(savedIndex, 10)
       if (mode.value === 'all') currentIndex.value = lastAllIndex.value
     }
+
+    const savedCorrectCounts = localStorage.getItem(getStorageKey('ai_quiz_wrong_correct_counts'))
+    if (savedCorrectCounts) {
+      wrongCorrectCounts.value = JSON.parse(savedCorrectCounts) as Record<string, number>
+    }
+
+    const savedWrongHistory = localStorage.getItem(getStorageKey('ai_quiz_wrong_history'))
+    if (savedWrongHistory) {
+      wrongQuestionHistory.value = JSON.parse(savedWrongHistory) as WrongQuestionHistoryEntry[]
+    }
+
+    const savedPassed = localStorage.getItem(getStorageKey('ai_quiz_special_train_passed_ids'))
+    if (savedPassed) {
+      specialTrainPassedIds.value = new Set(JSON.parse(savedPassed) as string[])
+    }
   }
 
   /** 保存进度到 localStorage */
@@ -401,8 +462,187 @@ export function useQuiz() {
       getStorageKey('ai_quiz_answered_status'),
       JSON.stringify(answeredStatus.value),
     )
+    localStorage.setItem(
+      getStorageKey('ai_quiz_wrong_correct_counts'),
+      JSON.stringify(wrongCorrectCounts.value),
+    )
+    localStorage.setItem(
+      getStorageKey('ai_quiz_wrong_history'),
+      JSON.stringify(wrongQuestionHistory.value),
+    )
+    localStorage.setItem(
+      getStorageKey('ai_quiz_special_train_passed_ids'),
+      JSON.stringify([...specialTrainPassedIds.value]),
+    )
     if (mode.value === 'all') lastAllIndex.value = currentIndex.value
     localStorage.setItem(getStorageKey('ai_quiz_last_index'), String(lastAllIndex.value))
+  }
+
+  /**
+   * 记录错题历史
+   */
+  function recordWrongHistory(
+    questionId: string,
+    type: WrongQuestionHistoryEntry['type'],
+    correctCount?: number,
+  ): void {
+    wrongQuestionHistory.value = [
+      ...wrongQuestionHistory.value,
+      {
+        questionId,
+        type,
+        timestamp: new Date().toISOString(),
+        ...(correctCount !== undefined ? { correctCount } : {}),
+      },
+    ]
+  }
+
+  /**
+   * 将题目加入错题集并写入历史
+   */
+  function addQuestionToWrongBank(questionId: string): void {
+    if (!wrongQuestionsIds.value.has(questionId)) {
+      wrongQuestionsIds.value = new Set([...wrongQuestionsIds.value, questionId])
+      recordWrongHistory(questionId, 'added')
+    }
+  }
+
+  /**
+   * 获取专训底池（错题集 ∪ 收藏题集）
+   */
+  function getSpecialTrainBaseIds(): Set<string> {
+    return new Set([...wrongQuestionsIds.value, ...favQuestionsIds.value])
+  }
+
+  /**
+   * 获取专训抽题池（错题集 ∪ 收藏题集，排除已通过）
+   */
+  function getSpecialTrainPoolIds(): Set<string> {
+    const pool = getSpecialTrainBaseIds()
+    specialTrainPassedIds.value.forEach((id) => pool.delete(id))
+    return pool
+  }
+
+  /**
+   * 重置专训题目作答标记，允许重新作答
+   */
+  function resetSpecialTrainAnswerFlags(questions: Question[]): void {
+    questions.forEach((q) => {
+      if (answeredStatus.value[q.id]) {
+        answeredStatus.value[q.id].isSpecialTrainModeAnswer = false
+      }
+    })
+  }
+
+  /**
+   * 加载专训分类题目列表
+   */
+  function loadSpecialTrainCategoryList(category: 'pending' | 'passed'): void {
+    const ids = category === 'pending' ? getSpecialTrainPoolIds() : specialTrainPassedIds.value
+    currentQuestions.value = allQuestions.value.filter((q) => ids.has(q.id))
+    resetSpecialTrainAnswerFlags(currentQuestions.value)
+    currentIndex.value = 0
+    currentSelection.value = new Set()
+  }
+
+  /**
+   * 按当前专训子视图刷新题目列表
+   */
+  function refreshSpecialTrainQuestions(): void {
+    if (specialTrainView.value === 'practice') {
+      startSpecialTrainGroup()
+      return
+    }
+    loadSpecialTrainCategoryList(specialTrainView.value)
+  }
+
+  /**
+   * 切换专训分类视图
+   */
+  function switchSpecialTrainView(view: SpecialTrainView): void {
+    if (mode.value !== 'special-train' || specialTrainView.value === view) return
+    specialTrainView.value = view
+    refreshSpecialTrainQuestions()
+    saveStorage()
+  }
+
+  /**
+   * Fisher-Yates 洗牌
+   */
+  function shuffleQuestions<T>(items: T[]): T[] {
+    const shuffled = [...items]
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+    }
+    return shuffled
+  }
+
+  /**
+   * 随机抽取一组专训题目（最多 50 道，不足 50 也算一组）
+   */
+  function startSpecialTrainGroup(): void {
+    const poolIds = getSpecialTrainPoolIds()
+    const pool = allQuestions.value.filter((q) => poolIds.has(q.id))
+
+    if (pool.length === 0) {
+      currentQuestions.value = []
+      return
+    }
+
+    currentQuestions.value = shuffleQuestions(pool).slice(0, SPECIAL_TRAIN_GROUP_SIZE)
+    resetSpecialTrainAnswerFlags(currentQuestions.value)
+    currentIndex.value = 0
+    currentSelection.value = new Set()
+  }
+
+  /**
+   * 专训分类浏览时，答对/答错导致通过状态变化后同步列表
+   */
+  function syncSpecialTrainViewAfterAnswer(questionId: string): void {
+    if (mode.value !== 'special-train' || specialTrainView.value === 'practice') return
+
+    const shouldRemove =
+      (specialTrainView.value === 'pending' && specialTrainPassedIds.value.has(questionId)) ||
+      (specialTrainView.value === 'passed' && !specialTrainPassedIds.value.has(questionId))
+
+    if (!shouldRemove) return
+
+    const prevIndex = currentIndex.value
+    currentQuestions.value = currentQuestions.value.filter((item) => item.id !== questionId)
+    if (currentQuestions.value.length === 0) {
+      currentIndex.value = 0
+      return
+    }
+    if (prevIndex >= currentQuestions.value.length) {
+      currentIndex.value = currentQuestions.value.length - 1
+    }
+  }
+
+  /**
+   * 专训模式下处理答对逻辑：累计 5 次标记为已通过
+   */
+  function handleSpecialTrainCorrect(questionId: string): void {
+    const nextCount = (wrongCorrectCounts.value[questionId] ?? 0) + 1
+    wrongCorrectCounts.value = { ...wrongCorrectCounts.value, [questionId]: nextCount }
+
+    if (nextCount >= SPECIAL_TRAIN_GRADUATE_THRESHOLD) {
+      specialTrainPassedIds.value = new Set([...specialTrainPassedIds.value, questionId])
+      recordWrongHistory(questionId, 'passed', nextCount)
+    }
+  }
+
+  /**
+   * 专训模式下处理答错逻辑
+   */
+  function handleSpecialTrainWrong(questionId: string): void {
+    wrongCorrectCounts.value = { ...wrongCorrectCounts.value, [questionId]: 0 }
+    if (specialTrainPassedIds.value.has(questionId)) {
+      const nextPassed = new Set(specialTrainPassedIds.value)
+      nextPassed.delete(questionId)
+      specialTrainPassedIds.value = nextPassed
+    }
+    addQuestionToWrongBank(questionId)
   }
 
   /**
@@ -412,6 +652,7 @@ export function useQuiz() {
     const status = answeredStatus.value[qId]
     if (mode.value === 'wrong' && status && !status.isWrongModeAnswer) return null
     if (mode.value === 'fav' && status && !status.isFavModeAnswer) return null
+    if (mode.value === 'special-train' && status && !status.isSpecialTrainModeAnswer) return null
     return status ?? null
   }
 
@@ -448,6 +689,9 @@ export function useQuiz() {
       currentQuestions.value.forEach((q) => {
         if (answeredStatus.value[q.id]) answeredStatus.value[q.id].isFavModeAnswer = false
       })
+    } else if (mode.value === 'special-train') {
+      specialTrainView.value = 'practice'
+      startSpecialTrainGroup()
     }
 
     saveStorage()
@@ -508,15 +752,20 @@ export function useQuiz() {
         isCorrect,
         isWrongModeAnswer: mode.value === 'wrong' ? true : prevStatus.isWrongModeAnswer,
         isFavModeAnswer: mode.value === 'fav' ? true : prevStatus.isFavModeAnswer,
+        isSpecialTrainModeAnswer:
+          mode.value === 'special-train' ? true : prevStatus.isSpecialTrainModeAnswer,
       },
     }
 
-    if (!isCorrect) {
-      wrongQuestionsIds.value = new Set([...wrongQuestionsIds.value, q.id])
-    } else if (wrongQuestionsIds.value.has(q.id)) {
-      const next = new Set(wrongQuestionsIds.value)
-      next.delete(q.id)
-      wrongQuestionsIds.value = next
+    if (mode.value === 'special-train') {
+      if (!isCorrect) {
+        handleSpecialTrainWrong(q.id)
+      } else {
+        handleSpecialTrainCorrect(q.id)
+      }
+      syncSpecialTrainViewAfterAnswer(q.id)
+    } else if (!isCorrect) {
+      addQuestionToWrongBank(q.id)
     }
 
     currentSelection.value = new Set()
@@ -536,9 +785,16 @@ export function useQuiz() {
         isCorrect: false,
         isWrongModeAnswer: mode.value === 'wrong' ? true : prevStatus.isWrongModeAnswer,
         isFavModeAnswer: mode.value === 'fav' ? true : prevStatus.isFavModeAnswer,
+        isSpecialTrainModeAnswer:
+          mode.value === 'special-train' ? true : prevStatus.isSpecialTrainModeAnswer,
       },
     }
-    wrongQuestionsIds.value = new Set([...wrongQuestionsIds.value, q.id])
+    if (mode.value === 'special-train') {
+      handleSpecialTrainWrong(q.id)
+      syncSpecialTrainViewAfterAnswer(q.id)
+    } else {
+      addQuestionToWrongBank(q.id)
+    }
     saveStorage()
   }
 
@@ -550,16 +806,32 @@ export function useQuiz() {
       saveStorage()
     } else {
       if (mode.value === 'wrong') {
-        if (wrongQuestionsIds.value.size > 0) {
-          alert(`本轮结束！还有 ${wrongQuestionsIds.value.size} 道错题未完全掌握，开启下一轮复习！💪`)
-          switchMode('wrong', true)
-        } else {
-          alert('太棒了！你已经消灭了所有的错题！🎉')
-          switchMode('all', true)
-        }
+        alert('本轮错题复习完毕，开启下一轮！💪')
+        switchMode('wrong', true)
       } else if (mode.value === 'fav') {
         alert('本轮收藏题集浏览完毕！')
         switchMode('all', true)
+      } else if (mode.value === 'special-train') {
+        if (specialTrainView.value === 'practice') {
+          const poolSize = specialTrainPoolCount.value
+          if (poolSize > 0) {
+            alert(
+              `本组 ${currentQuestions.value.length} 题已完成！专训池剩余 ${poolSize} 道（已通过 ${specialTrainPassedCount.value} 道），将随机抽取下一组。`,
+            )
+            startSpecialTrainGroup()
+          } else {
+            alert('太棒了！专训池中所有题目均已通过！🎉')
+            switchSpecialTrainView('passed')
+          }
+        } else if (specialTrainView.value === 'pending') {
+          alert('未通过题目浏览完毕！')
+          currentIndex.value = 0
+          currentSelection.value = new Set()
+        } else {
+          alert('已通过题目浏览完毕！')
+          currentIndex.value = 0
+          currentSelection.value = new Set()
+        }
       } else {
         alert('恭喜你，已经刷完当前列表的所有题目！')
       }
@@ -608,6 +880,9 @@ export function useQuiz() {
       favIds: [...favQuestionsIds.value],
       answeredStatus: { ...answeredStatus.value },
       lastIndex: lastAllIndex.value,
+      wrongCorrectCounts: { ...wrongCorrectCounts.value },
+      wrongQuestionHistory: [...wrongQuestionHistory.value],
+      specialTrainPassedIds: [...specialTrainPassedIds.value],
     }
   }
 
@@ -642,6 +917,9 @@ export function useQuiz() {
     favQuestionsIds.value = new Set(merged.favIds)
     answeredStatus.value = merged.answeredStatus
     lastAllIndex.value = merged.lastIndex
+    wrongCorrectCounts.value = merged.wrongCorrectCounts ?? {}
+    wrongQuestionHistory.value = merged.wrongQuestionHistory ?? []
+    specialTrainPassedIds.value = new Set(merged.specialTrainPassedIds ?? [])
 
     if (mode.value === 'all') currentIndex.value = merged.lastIndex
     saveStorage()
@@ -681,6 +959,9 @@ export function useQuiz() {
       [...favQuestionsIds.value],
       answeredStatus.value,
       lastAllIndex.value,
+      wrongCorrectCounts.value,
+      wrongQuestionHistory.value,
+      [...specialTrainPassedIds.value],
     )
 
     const blob = new Blob([json], { type: 'application/json' })
@@ -709,9 +990,15 @@ export function useQuiz() {
     localStorage.removeItem(getStorageKey('ai_quiz_answered_status'))
     localStorage.removeItem(getStorageKey('ai_quiz_last_index'))
     localStorage.removeItem(getStorageKey('ai_quiz_fav_ids'))
+    localStorage.removeItem(getStorageKey('ai_quiz_wrong_correct_counts'))
+    localStorage.removeItem(getStorageKey('ai_quiz_wrong_history'))
+    localStorage.removeItem(getStorageKey('ai_quiz_special_train_passed_ids'))
 
     wrongQuestionsIds.value = new Set()
     favQuestionsIds.value = new Set()
+    wrongCorrectCounts.value = {}
+    wrongQuestionHistory.value = []
+    specialTrainPassedIds.value = new Set()
     answeredStatus.value = {}
     currentIndex.value = 0
     lastAllIndex.value = 0
@@ -922,8 +1209,7 @@ export function useQuiz() {
 
   /** 一键加入错题集 */
   function addAllExamWrongToBank(): void {
-    examWrongIds.value.forEach((id) => wrongQuestionsIds.value.add(id))
-    wrongQuestionsIds.value = new Set(wrongQuestionsIds.value)
+    examWrongIds.value.forEach((id) => addQuestionToWrongBank(id))
     saveStorage()
     addWrongBtnText.value = '已加入错题集'
     addWrongBtnDisabled.value = true
@@ -1060,6 +1346,9 @@ export function useQuiz() {
 
       wrongQuestionsIds.value = new Set()
       favQuestionsIds.value = new Set()
+      wrongCorrectCounts.value = {}
+      wrongQuestionHistory.value = []
+      specialTrainPassedIds.value = new Set()
       answeredStatus.value = {}
       currentIndex.value = 0
       lastAllIndex.value = 0
@@ -1193,6 +1482,12 @@ export function useQuiz() {
     modeTitle,
     wrongCount,
     favCount,
+    specialTrainPoolCount,
+    specialTrainPassedCount,
+    specialTrainPassedIds,
+    specialTrainView,
+    showSpecialTrainViewBar,
+    wrongCorrectCounts,
     currentQuestion,
     showQuizCard,
     showEmptyState,
@@ -1213,6 +1508,7 @@ export function useQuiz() {
     addWrongBtnDisabled,
     getQuestionStatus,
     switchMode,
+    switchSpecialTrainView,
     selectOption,
     submitMultiAnswer,
     showAnswer,

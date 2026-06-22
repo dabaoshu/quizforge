@@ -4,6 +4,10 @@
       <div class="card-header-meta">
         <span class="q-type">{{ question.type || '单选题' }}</span>
         <span class="q-difficulty">难度：{{ question.difficulty || '一般' }}</span>
+        <span v-if="mode === 'special-train' && specialTrainPassed" class="train-passed-badge">✅ 已通过</span>
+        <span v-else-if="mode === 'special-train'" class="train-progress-badge">
+          专训 {{ specialTrainCorrectCount }}/{{ specialTrainThreshold }}
+        </span>
       </div>
       <button
         v-if="mode !== 'exam'"
@@ -101,6 +105,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { SPECIAL_TRAIN_GRADUATE_THRESHOLD } from '../config/specialTrain'
 import type { AnswerStatus, Question, QuizMode } from '../types/question'
 
 const props = defineProps<{
@@ -115,7 +120,11 @@ const props = defineProps<{
   isExamMarked?: boolean
   showExamResult: boolean
   isMobile?: boolean
+  specialTrainCorrectCount?: number
+  specialTrainPassed?: boolean
 }>()
+
+const specialTrainThreshold = SPECIAL_TRAIN_GRADUATE_THRESHOLD
 
 const emit = defineEmits<{
   toggleFav: []
@@ -291,5 +300,24 @@ function handleOptionClick(key: string): void {
 .exam-mark-btn:hover {
   border-color: var(--primary);
   color: var(--primary);
+}
+
+.train-passed-badge,
+.train-progress-badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.train-passed-badge {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.train-progress-badge {
+  background: #ede9fe;
+  color: #5b21b6;
 }
 </style>
