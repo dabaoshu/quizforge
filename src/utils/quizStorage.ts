@@ -1,4 +1,4 @@
-import type { AnswerStatus } from '../types/question'
+import type { AnswerStatus, WrongQuestionHistoryEntry } from '../types/question'
 
 /** localStorage 键前缀，与旧版刷题工具保持一致 */
 export const QUIZ_STORAGE_KEYS = {
@@ -6,6 +6,9 @@ export const QUIZ_STORAGE_KEYS = {
   favIds: 'ai_quiz_fav_ids',
   answeredStatus: 'ai_quiz_answered_status',
   lastIndex: 'ai_quiz_last_index',
+  wrongCorrectCounts: 'ai_quiz_wrong_correct_counts',
+  wrongHistory: 'ai_quiz_wrong_history',
+  specialTrainPassedIds: 'ai_quiz_special_train_passed_ids',
 } as const
 
 /** 导出文件格式版本 */
@@ -18,6 +21,9 @@ export interface QuizProgressData {
   favIds: string[]
   answeredStatus: Record<string, AnswerStatus>
   lastIndex: number
+  wrongCorrectCounts?: Record<string, number>
+  wrongQuestionHistory?: WrongQuestionHistoryEntry[]
+  specialTrainPassedIds?: string[]
 }
 
 /** 导入预览统计 */
@@ -50,6 +56,9 @@ export function serializeQuizProgress(
   favIds: string[],
   answeredStatus: Record<string, AnswerStatus>,
   lastIndex: number,
+  wrongCorrectCounts?: Record<string, number>,
+  wrongQuestionHistory?: WrongQuestionHistoryEntry[],
+  specialTrainPassedIds?: string[],
 ): string {
   return JSON.stringify(
     {
@@ -60,6 +69,9 @@ export function serializeQuizProgress(
       favIds,
       answeredStatus,
       lastIndex,
+      wrongCorrectCounts: wrongCorrectCounts ?? {},
+      wrongQuestionHistory: wrongQuestionHistory ?? [],
+      specialTrainPassedIds: specialTrainPassedIds ?? [],
     },
     null,
     2,
@@ -75,6 +87,9 @@ function parseLocalStorageDump(raw: Record<string, unknown>): QuizProgressData {
     favIds: [],
     answeredStatus: {},
     lastIndex: 0,
+    wrongCorrectCounts: {},
+    wrongQuestionHistory: [],
+    specialTrainPassedIds: [],
   }
   let detectedExamId: string | undefined
 
@@ -86,6 +101,9 @@ function parseLocalStorageDump(raw: Record<string, unknown>): QuizProgressData {
       ['favIds', QUIZ_STORAGE_KEYS.favIds],
       ['answeredStatus', QUIZ_STORAGE_KEYS.answeredStatus],
       ['lastIndex', QUIZ_STORAGE_KEYS.lastIndex],
+      ['wrongCorrectCounts', QUIZ_STORAGE_KEYS.wrongCorrectCounts],
+      ['wrongHistory', QUIZ_STORAGE_KEYS.wrongHistory],
+      ['specialTrainPassedIds', QUIZ_STORAGE_KEYS.specialTrainPassedIds],
     ] as const) {
       if (key === prefix) {
         assignParsedField(result, field, strValue)
@@ -109,7 +127,14 @@ function parseLocalStorageDump(raw: Record<string, unknown>): QuizProgressData {
  */
 function assignParsedField(
   target: QuizProgressData,
-  field: 'wrongIds' | 'favIds' | 'answeredStatus' | 'lastIndex',
+  field:
+    | 'wrongIds'
+    | 'favIds'
+    | 'answeredStatus'
+    | 'lastIndex'
+    | 'wrongCorrectCounts'
+    | 'wrongHistory'
+    | 'specialTrainPassedIds',
   rawValue: string,
 ): void {
   if (field === 'wrongIds') {
@@ -122,6 +147,18 @@ function assignParsedField(
   }
   if (field === 'answeredStatus') {
     target.answeredStatus = parseAnsweredStatus(rawValue)
+    return
+  }
+  if (field === 'wrongCorrectCounts') {
+    target.wrongCorrectCounts = parseWrongCorrectCounts(rawValue)
+    return
+  }
+  if (field === 'wrongHistory') {
+    target.wrongQuestionHistory = parseWrongHistory(rawValue)
+    return
+  }
+  if (field === 'specialTrainPassedIds') {
+    target.specialTrainPassedIds = parseStringArray(rawValue)
     return
   }
   target.lastIndex = parseLastIndex(rawValue)
@@ -145,6 +182,37 @@ function parseAnsweredStatus(raw: string): Record<string, AnswerStatus> {
     throw new Error('作答记录格式不正确，应为对象')
   }
   return parsed as Record<string, AnswerStatus>
+}
+
+/**
+ * 解析专训累计答对次数
+ */
+function parseWrongCorrectCounts(raw: string): Record<string, number> {
+  const parsed = JSON.parse(raw) as unknown
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+  return Object.fromEntries(
+    Object.entries(parsed as Record<string, unknown>).filter(
+      (entry): entry is [string, number] => typeof entry[1] === 'number',
+    ),
+  )
+}
+
+/**
+ * 解析错题历史记录
+ */
+function parseWrongHistory(raw: string): WrongQuestionHistoryEntry[] {
+  const parsed = JSON.parse(raw) as unknown
+  if (!Array.isArray(parsed)) return []
+  return parsed.filter(
+    (item): item is WrongQuestionHistoryEntry =>
+      !!item &&
+      typeof item === 'object' &&
+      typeof (item as WrongQuestionHistoryEntry).questionId === 'string' &&
+      ((item as WrongQuestionHistoryEntry).type === 'added' ||
+        (item as WrongQuestionHistoryEntry).type === 'passed' ||
+        (item as WrongQuestionHistoryEntry).type === 'graduated') &&
+      typeof (item as WrongQuestionHistoryEntry).timestamp === 'string',
+  )
 }
 
 /**
@@ -172,6 +240,27 @@ function parseStructuredExport(raw: Record<string, unknown>): QuizProgressData {
         ? (raw.answeredStatus as Record<string, AnswerStatus>)
         : {},
     lastIndex: typeof raw.lastIndex === 'number' ? Math.max(0, raw.lastIndex) : 0,
+    wrongCorrectCounts:
+      raw.wrongCorrectCounts &&
+      typeof raw.wrongCorrectCounts === 'object' &&
+      !Array.isArray(raw.wrongCorrectCounts)
+        ? Object.fromEntries(
+            Object.entries(raw.wrongCorrectCounts as Record<string, unknown>).filter(
+              (entry): entry is [string, number] => typeof entry[1] === 'number',
+            ),
+          )
+        : {},
+    wrongQuestionHistory: Array.isArray(raw.wrongQuestionHistory)
+      ? (raw.wrongQuestionHistory as WrongQuestionHistoryEntry[]).filter(
+          (item) =>
+            typeof item?.questionId === 'string' &&
+            (item.type === 'added' || item.type === 'passed' || item.type === 'graduated') &&
+            typeof item.timestamp === 'string',
+        )
+      : [],
+    specialTrainPassedIds: Array.isArray(raw.specialTrainPassedIds)
+      ? raw.specialTrainPassedIds.filter((id): id is string => typeof id === 'string')
+      : [],
   }
 }
 
@@ -247,7 +336,16 @@ export function buildImportPreview(data: QuizProgressData, questionIds: string[]
   const lastIndex = Math.min(Math.max(0, data.lastIndex), maxIndex)
 
   return {
-    data: { ...data, wrongIds, favIds, answeredStatus, lastIndex },
+    data: {
+      ...data,
+      wrongIds,
+      favIds,
+      answeredStatus,
+      lastIndex,
+      wrongCorrectCounts: data.wrongCorrectCounts ?? {},
+      wrongQuestionHistory: data.wrongQuestionHistory ?? [],
+      specialTrainPassedIds: data.specialTrainPassedIds ?? [],
+    },
     sourceExamId: data.examId,
     stats: {
       wrongCount: wrongIds.length,
@@ -278,6 +376,20 @@ export function mergeProgressData(
     favIds: [...new Set([...current.favIds, ...imported.favIds])],
     answeredStatus: mergedStatus,
     lastIndex: Math.max(current.lastIndex, imported.lastIndex),
+    wrongCorrectCounts: {
+      ...(imported.wrongCorrectCounts ?? {}),
+      ...(current.wrongCorrectCounts ?? {}),
+    },
+    wrongQuestionHistory: [
+      ...(imported.wrongQuestionHistory ?? []),
+      ...(current.wrongQuestionHistory ?? []),
+    ],
+    specialTrainPassedIds: [
+      ...new Set([
+        ...(imported.specialTrainPassedIds ?? []),
+        ...(current.specialTrainPassedIds ?? []),
+      ]),
+    ],
   }
 }
 
