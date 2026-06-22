@@ -32,6 +32,16 @@
     <button
       type="button"
       class="tab-item"
+      :class="{ active: mode === 'special-train' }"
+      @click="emit('switchMode', 'special-train')"
+    >
+      <span class="tab-icon">🎯</span>
+      <span class="tab-label">专训</span>
+      <span v-if="specialTrainPoolCount > 0" class="tab-badge tab-badge-train">{{ specialTrainPoolCount }}</span>
+    </button>
+    <button
+      type="button"
+      class="tab-item"
       :class="{ active: mode === 'exam' || mode === 'exam-review' }"
       @click="emit('switchMode', 'exam')"
     >
@@ -48,6 +58,7 @@ defineProps<{
   mode: QuizMode
   wrongCount: number
   favCount: number
+  specialTrainPoolCount: number
 }>()
 
 const emit = defineEmits<{
@@ -63,7 +74,7 @@ const emit = defineEmits<{
   bottom: 0;
   z-index: 200;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   min-height: var(--mobile-tab-bar-height);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: rgba(255, 255, 255, 0.98);
@@ -118,5 +129,9 @@ const emit = defineEmits<{
 
 .tab-badge-fav {
   background: #f59e0b;
+}
+
+.tab-badge-train {
+  background: #8b5cf6;
 }
 </style>

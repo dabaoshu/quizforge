@@ -42,6 +42,16 @@
         <span id="fav-count" class="badge badge-fav">{{ favCount }}</span>
       </button>
       <button
+        id="nav-special-train"
+        class="menu-item"
+        :class="{ active: mode === 'special-train' }"
+        @click="switchMode('special-train')"
+      >
+        <span class="icon">🎯</span>
+        <span class="nav-text">专训<span class="hide-mobile">模式</span></span>
+        <span id="special-train-count" class="badge badge-train">{{ specialTrainPoolCount }}</span>
+      </button>
+      <button
         id="nav-exam"
         class="menu-item"
         :class="{ active: mode === 'exam' || mode === 'exam-review' }"
@@ -90,6 +100,7 @@ defineProps<{
   mode: QuizMode
   wrongCount: number
   favCount: number
+  specialTrainPoolCount: number
   resetConfirmPending?: boolean
   isLoggedIn?: boolean
   username?: string
@@ -130,5 +141,9 @@ const resetProgress = () => emit('resetProgress')
 .reset-btn.danger {
   color: #ef4444;
   border-color: #ef4444;
+}
+
+.badge-train {
+  background: #8b5cf6;
 }
 </style>

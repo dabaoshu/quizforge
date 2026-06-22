@@ -9,6 +9,7 @@
       :mode="mode"
       :wrong-count="wrongCount"
       :fav-count="favCount"
+      :special-train-pool-count="specialTrainPoolCount"
       :reset-confirm-pending="resetConfirmPending"
       :is-logged-in="isLoggedIn"
       :username="user?.username"
@@ -82,8 +83,16 @@
         <p>{{ loadError }}</p>
       </div>
 
+      <SpecialTrainViewBar
+        v-else-if="showSpecialTrainViewBar"
+        :model-value="specialTrainView"
+        :pending-count="specialTrainPoolCount"
+        :passed-count="specialTrainPassedCount"
+        @update:model-value="switchSpecialTrainView"
+      />
+
       <QuizCard
-        v-else-if="showQuizCard && currentQuestion"
+        v-if="!loadError && showQuizCard && currentQuestion"
         :question="currentQuestion"
         :mode="mode"
         :current-index="currentIndex"
@@ -95,6 +104,8 @@
         :is-exam-marked="isCurrentExamMarked"
         :show-exam-result="showExamResult"
         :is-mobile="isMobile"
+        :special-train-correct-count="currentSpecialTrainCorrectCount"
+        :special-train-passed="isCurrentSpecialTrainPassed"
         @toggle-fav="toggleFav"
         @select-option="selectOption"
         @submit-multi="submitMultiAnswer"
@@ -108,7 +119,7 @@
       />
 
       <EmptyState
-        v-else-if="showEmptyState"
+        v-else-if="!loadError && showEmptyState"
         :title="emptyStateTitle"
         :description="emptyStateDesc"
         @back="switchMode('all')"
@@ -163,6 +174,7 @@
       :mode="mode"
       :wrong-count="wrongCount"
       :fav-count="favCount"
+      :special-train-pool-count="specialTrainPoolCount"
       @switch-mode="handleSwitchMode"
     />
 
@@ -240,6 +252,7 @@ import MobileHeader from './components/MobileHeader.vue'
 import MobileTabBar from './components/MobileTabBar.vue'
 import MobileSettingsSheet from './components/MobileSettingsSheet.vue'
 import QuizCard from './components/QuizCard.vue'
+import SpecialTrainViewBar from './components/SpecialTrainViewBar.vue'
 import EmptyState from './components/EmptyState.vue'
 import ExamStartState from './components/ExamStartState.vue'
 import ExamResultState from './components/ExamResultState.vue'
@@ -278,6 +291,12 @@ const {
   mode,
   wrongCount,
   favCount,
+  specialTrainPoolCount,
+  specialTrainPassedCount,
+  specialTrainView,
+  showSpecialTrainViewBar,
+  specialTrainPassedIds,
+  wrongCorrectCounts,
   resetConfirmPending,
   modeTitle,
   showTimer,
@@ -313,6 +332,7 @@ const {
   favQuestionsIds,
   getQuestionStatus,
   switchMode,
+  switchSpecialTrainView,
   selectOption,
   submitMultiAnswer,
   showAnswer,
@@ -494,5 +514,17 @@ const isCurrentFav = computed(() => {
 const isCurrentExamMarked = computed(() => {
   if (!currentQuestion.value) return false
   return examMarkedIds.value.has(currentQuestion.value.id)
+})
+
+/** 当前题目专训累计答对次数 */
+const currentSpecialTrainCorrectCount = computed(() => {
+  if (!currentQuestion.value) return 0
+  return wrongCorrectCounts.value[currentQuestion.value.id] ?? 0
+})
+
+/** 当前题目是否已在专训中通过 */
+const isCurrentSpecialTrainPassed = computed(() => {
+  if (!currentQuestion.value) return false
+  return specialTrainPassedIds.value.has(currentQuestion.value.id)
 })
 </script>
